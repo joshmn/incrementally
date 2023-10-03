@@ -16,4 +16,9 @@ RSpec.describe Incrementally::Source do
   it 'leaves a rename alone' do
     expect { changes(code.sub('amount', 'total')) }.to raise_error(Incrementally::Unsupported)
   end
+
+  it 'skips classes with a superclass or duplicate definitions' do
+    expect { changes(code.sub('Quote', 'Quote < Object')) }.to raise_error(Incrementally::Unsupported)
+    expect { changes(code.sub('tax', 'amount')) }.to raise_error(Incrementally::Unsupported)
+  end
 end

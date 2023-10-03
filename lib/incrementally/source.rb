@@ -12,12 +12,15 @@ module Incrementally
       raise Unsupported unless statements.one? && statements.first.is_a?(Prism::ClassNode)
 
       klass = statements.first
+      raise Unsupported if klass.superclass
       raise Unsupported unless klass.constant_path.is_a?(Prism::ConstantReadNode) && klass.body
 
       @name = klass.name
       @definitions = {}
       klass.body.body.each do |node|
         raise Unsupported unless node.is_a?(Prism::DefNode) && !node.receiver
+
+        raise Unsupported if @definitions.key?(node.name)
 
         @definitions[node.name] = node.location.slice
       end
