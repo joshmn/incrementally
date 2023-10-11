@@ -2,7 +2,7 @@
 
 module Incrementally
   class Source
-    attr_reader :name, :definitions
+    attr_reader :name, :definitions, :lines
 
     def initialize(text)
       result = Prism.parse(text)
@@ -17,11 +17,13 @@ module Incrementally
 
       @name = klass.name
       @definitions = {}
+      @lines = {}
       klass.body.body.each do |node|
         raise Unsupported unless node.is_a?(Prism::DefNode) && !node.receiver
 
         raise Unsupported if @definitions.key?(node.name)
 
+        @lines[node.name] = node.location.start_line
         @definitions[node.name] = node.location.slice
       end
     end
@@ -29,7 +31,7 @@ module Incrementally
     def changes_from(previous)
       raise Unsupported unless name == previous.name && definitions.keys == previous.definitions.keys
 
-      definitions.reject { |name, code| previous.definitions[name] == code }
+      definitions.reject { |name, code| previous.definitions[name] == code && previous.lines[name] == lines[name] }
     end
   end
 end

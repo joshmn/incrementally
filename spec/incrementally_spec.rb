@@ -16,4 +16,9 @@ RSpec.describe Incrementally do
     described_class.update(Quote, code, code.sub('10', '20'))
     expect(quote.amount).to eq(20)
   end
+
+  it 'keeps the file and line number' do
+    described_class.update(Quote, code, "\n#{code}", path: 'quote.rb')
+    expect(Quote.instance_method(:amount).source_location).to eq(['quote.rb', 2])
+  end
 end
