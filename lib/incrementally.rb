@@ -2,6 +2,7 @@
 
 require 'prism'
 require 'incrementally/source'
+require 'incrementally/registry'
 
 module Incrementally
   class Unsupported < StandardError; end
