@@ -4,5 +4,5 @@ source 'https://rubygems.org'
 
 gemspec
 
-gem 'rspec-core', '~> 3.12'
-gem 'rspec-expectations', '~> 3.12'
+gem 'rspec-core', '~> 3.13'
+gem 'rspec-expectations', '~> 3.13'
