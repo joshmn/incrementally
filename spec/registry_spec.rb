@@ -73,4 +73,21 @@ RSpec.describe Incrementally::Registry do
     expect { @registry.update([first, second]) }.to raise_error(Incrementally::Unsupported)
     expect(Quote.new.amount).to eq(10)
   end
+
+  it 'rolls back prior patches if another definition fails while applying' do
+    first = register(name: :Quote, code: 'class Quote; private; def amount = 10; end')
+    second = register(name: :PriceTag, code: 'class PriceTag; def price = 10; end')
+    change(first)
+    change(second)
+    failure = TracePoint.new(:call) do |event|
+      if event.defined_class == Incrementally::Patch && event.method_id == :apply && event.self.name == :price
+        raise 'interrupted'
+      end
+    end
+    expect { failure.enable { @registry.update([first, second]) } }.to raise_error('interrupted')
+    expect(Quote.new.send(:amount)).to eq(10)
+    expect(Quote.private_instance_methods(false)).to include(:amount)
+    @registry.update([first, second])
+    expect(Quote.new.send(:amount)).to eq(20)
+  end
 end
