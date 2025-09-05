@@ -1,24 +1,39 @@
 # frozen_string_literal: true
 
 RSpec.describe Incrementally::Source do
-  let(:code) { 'class Quote; def amount = 10; def tax = 2; end' }
-  let(:original) { described_class.new(code) }
-
-  def changes(text)
-    described_class.new(text).changes_from(original)
+  def changes(before, after)
+    described_class.new(after).changes_from(described_class.new(before)).map(&:name)
   end
 
-  it 'finds the one method that changed' do
-    expect(changes(code.sub('10', '20'))).to eq(amount: 'def amount = 20')
-    expect(changes(code)).to be_empty
+  let(:source) do
+    <<~RUBY
+      class Invoice < Record
+        TAX = 2
+        attr_reader :amount
+
+        def total(rate: TAX)
+          amount * rate
+        end
+
+        protected
+
+        def label
+          "Total"
+        end
+      end
+    RUBY
   end
 
-  it 'leaves a rename alone' do
-    expect { changes(code.sub('amount', 'total')) }.to raise_error(Incrementally::Unsupported)
+  it 'updates later method locations when lines move' do
+    expect(changes(source, source.sub('amount * rate', "value = amount\n    value * rate"))).to eq(%i[total label])
   end
 
-  it 'skips classes with a superclass or duplicate definitions' do
-    expect { changes(code.sub('Quote', 'Quote < Object')) }.to raise_error(Incrementally::Unsupported)
-    expect { changes(code.sub('tax', 'amount')) }.to raise_error(Incrementally::Unsupported)
+  it 'supports a receiver and an instance method sharing a name' do
+    code = 'class X; def self.x = 1; def x = 2; end'
+    expect(changes(code, code.sub('2', '3'))).to eq([:x])
+  end
+
+  it 'rejects dynamic owners of qualified class declarations' do
+    expect { described_class.new('class lookup()::Quote; def price = 1; end') }.to raise_error(Incrementally::Unsupported)
   end
 end
