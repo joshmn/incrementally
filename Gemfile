@@ -6,3 +6,6 @@ gemspec
 
 gem 'rspec-core', '~> 3.13'
 gem 'rspec-expectations', '~> 3.13'
+gem 'activerecord', '~> 8.0.0'
+gem 'sqlite3', '~> 2.0'
+gem 'rake'

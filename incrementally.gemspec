@@ -4,10 +4,11 @@ Gem::Specification.new do |spec|
   spec.name                  = 'incrementally'
   spec.version               = '0.1.0'
   spec.authors               = ['Josh']
-  spec.summary               = 'Change a Ruby method without reloading the whole file'
+  spec.summary               = 'Change a Ruby method in development without reloading your entire Rails app'
   spec.required_ruby_version = '>= 3.4'
 
   spec.files = Dir['lib/**/*.rb', 'README.md']
 
   spec.add_dependency 'prism', '~> 1.4'
+  spec.add_dependency 'railties', '~> 8.0.0'
 end
