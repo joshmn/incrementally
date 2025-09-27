@@ -59,4 +59,30 @@ RSpec.describe 'Reloading a Rails application' do
 
     verify_patch
   end
+
+  it 'hands a mixed batch with a model validation to Rails' do
+    edit(label, from: '10 USD', to: '20 USD')
+    edit('app/models/product.rb', from: 'presence: true', to: 'length: { minimum: 4 }')
+    verify_reload
+    expect(@previous['body'].fetch('valid')).to be(false)
+
+    edit(label, from: '20 USD', to: '22 USD')
+    verify_patch('price')
+  end
+
+  it 'does not suppress route updates when a method also changes' do
+    edit(label, from: '10 USD', to: '20 USD')
+    edit('config/routes.rb', from: '/label', to: '/tag')
+    verify_reload('/tag')
+  end
+
+  it 'waits for an active reader before replacing two methods' do
+    edit(label, from: 'retail', to: 'trade')
+    edit(currency, from: '$', to: '€')
+    baseline, candidate = apps.map { |app| app.request('overlap') }
+    expect(candidate).to include('reader' => [['retail', '$'], ['retail', '$']])
+    expect(candidate.fetch('writer')).to include('kind' => 'trade', 'currency' => '€')
+    expect(candidate.slice('reader', 'writer')).to eq(baseline.slice('reader', 'writer'))
+    expect(candidate.fetch('patches').flatten).to match_array(%w[kind symbol])
+  end
 end
