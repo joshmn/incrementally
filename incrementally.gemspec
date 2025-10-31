@@ -10,5 +10,5 @@ Gem::Specification.new do |spec|
   spec.files = Dir['lib/**/*.rb', 'README.md']
 
   spec.add_dependency 'prism', '~> 1.4'
-  spec.add_dependency 'railties', '~> 8.0.0'
+  spec.add_dependency 'railties', '>= 8.0', '< 8.2'
 end
