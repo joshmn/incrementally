@@ -1,18 +1,26 @@
 # frozen_string_literal: true
 
 module Incrementally
-
   class Definition
-    attr_reader :name, :body, :line, :code
+    attr_reader :name, :line, :code, :visibility, :references
 
-    def initialize(node)
+    def initialize(node, visibility:)
       raise Unsupported if node.receiver && !node.receiver.is_a?(Prism::SelfNode)
-      raise Unsupported unless node.body.is_a?(Prism::StatementsNode)
+      raise Unsupported if node.body && !node.body.is_a?(Prism::StatementsNode)
+
       @singleton = !node.receiver.nil?
       @name = node.name
-      @body = node.body.location
+      @visibility = @singleton ? :public : visibility
       @line = node.location.start_line
       @code = node.slice
+      @references = []
+      @class_state_access = node.breadth_first_search do |child|
+        if child.is_a?(Prism::ConstantReadNode) || child.is_a?(Prism::ConstantPathNode)
+          @references << child.slice.delete_prefix('::')
+        end
+
+        class_state_access?(child)
+      end
     end
 
     def key
@@ -27,12 +35,31 @@ module Incrementally
       if @singleton
         target.method(:singleton_method_added).owner == BasicObject
       else
-        target.method(:method_added).owner == Module
+        hook = target.method(:method_added)
+
+        return true if hook.owner == Module
+        return false unless defined?(AbstractController::Base) && target.is_a?(Class) && target < AbstractController::Base
+
+        hook.owner == AbstractController::Base.singleton_class && hook.super_method.owner == Module
       end
     end
 
     def same_as?(other)
-      code == other.code && line == other.line
+      other && code == other.code && line == other.line
+    end
+
+    def class_state?
+      !@class_state_access.nil?
+    end
+
+    private
+
+    def class_state_access?(node)
+      if node.is_a?(Prism::CallNode)
+        return node.name.start_with?('instance_variable_', 'class_variable_')
+      end
+
+      node.type.start_with?('class_variable_') || (@singleton && node.type.start_with?('instance_variable_'))
     end
   end
 end

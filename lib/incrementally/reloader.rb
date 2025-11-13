@@ -52,6 +52,10 @@ module Incrementally
       @baseline = current
       ActiveSupport::Notifications.instrument("patch.incrementally", paths: paths, methods: methods) unless methods.empty?
       false
+    rescue ClassState
+      Rails.logger.info { "[Incrementally] Full Rails reload (class state) #{paths.map { |path| path.delete_prefix("#{Rails.root}/") }.join(', ')}" }
+      ActiveSupport::Notifications.instrument("fallback.incrementally", reason: :class_state, paths: paths)
+      true
     rescue Unsupported
       fallback(:unsupported_edit)
     rescue StandardError, ScriptError => error

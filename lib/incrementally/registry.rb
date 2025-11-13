@@ -44,7 +44,7 @@ module Incrementally
       raise Unsupported unless scope.equal?(target) && target.name == after.names.join("::")
       changes.map do |definition|
         Patch.new(target: target, path: path, source: after, definition: definition,
-          previous: before.definitions.fetch(definition.key))
+          previous: before.definitions[definition.key])
       end
     end
 

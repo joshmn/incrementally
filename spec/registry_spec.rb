@@ -34,6 +34,15 @@ RSpec.describe Incrementally::Registry do
     expect([instance.amount, child.amount]).to eq([20, 20])
   end
 
+  it 'preserves the lexical nesting of a qualified class name' do
+    register(name: :PriceTag, code: 'module PriceTag; end')
+    file = register(name: 'PriceTag::Button', code: 'class PriceTag::Button; def label = [Module.nesting, 10]; end')
+    button = PriceTag::Button.new
+    change(file)
+    @registry.update([file])
+    expect(button.label).to eq([[PriceTag::Button], 20])
+  end
+
   it 'preserves lookup through an included module and super' do
     file = register(name: :PriceTag, code: 'module PriceTag; def amount = super + 10; end')
     parent = Class.new { def amount = 1 }
@@ -49,6 +58,37 @@ RSpec.describe Incrementally::Registry do
     @registry.update([file])
     expect(Quote.protected_instance_methods(false)).to include(:value)
     expect(Quote.instance_method(:value).source_location).to eq([file, 3])
+  end
+
+  it 'changes the arguments of a class method and adds a new class method' do
+    file = register(name: :Quote, code: 'class Quote; def self.fee = 10; end')
+    File.write(file, 'class Quote; def self.fee(tax: 1) = base + tax; def self.base = 20; end')
+    @registry.update([file])
+
+    expect(Quote.fee).to eq(21)
+    expect(Quote.fee(tax: 2)).to eq(22)
+    expect(Quote.method(:fee).parameters).to eq([[:key, :tax]])
+  end
+
+  it 'adds protected and private methods to existing instances' do
+    file = register(name: :Quote, code: 'class Quote; end')
+    quote = Quote.new
+    File.write(file, 'class Quote; protected; def fee = 10; private; def tax = 5; end')
+    @registry.update([file])
+
+    expect(quote.send(:fee)).to eq(10)
+    expect(quote.send(:tax)).to eq(5)
+    expect(Quote.protected_instance_methods(false)).to include(:fee)
+    expect(Quote.private_instance_methods(false)).to include(:tax)
+  end
+
+  it 'leaves an externally defined method alone when a new definition collides with it' do
+    file = register(name: :Quote, code: 'class Quote; end')
+    Quote.define_method(:fee) { 10 }
+    File.write(file, 'class Quote; def fee = 20; end')
+
+    expect { @registry.update([file]) }.to raise_error(Incrementally::Unsupported)
+    expect(Quote.new.fee).to eq(10)
   end
 
   it 'rejects a method that has been aliased outside its source' do
@@ -77,7 +117,7 @@ RSpec.describe Incrementally::Registry do
   it 'rolls back prior patches if another definition fails while applying' do
     first = register(name: :Quote, code: 'class Quote; private; def amount = 10; end')
     second = register(name: :PriceTag, code: 'class PriceTag; def price = 10; end')
-    change(first)
+    change(first, from: '10', to: '20; def discount = 3')
     change(second)
     failure = TracePoint.new(:call) do |event|
       if event.defined_class == Incrementally::Patch && event.method_id == :apply && event.self.name == :price
@@ -87,6 +127,7 @@ RSpec.describe Incrementally::Registry do
     expect { failure.enable { @registry.update([first, second]) } }.to raise_error('interrupted')
     expect(Quote.new.send(:amount)).to eq(10)
     expect(Quote.private_instance_methods(false)).to include(:amount)
+    expect(Quote.private_instance_methods(false)).not_to include(:discount)
     @registry.update([first, second])
     expect(Quote.new.send(:amount)).to eq(20)
   end

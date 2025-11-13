@@ -13,4 +13,5 @@ require "incrementally/railtie"
 module Incrementally
 
   class Unsupported < StandardError; end
+  class ClassState < Unsupported; end
 end
