@@ -14,7 +14,7 @@ module Incrementally
       next unless app.config.file_watcher == ActiveSupport::FileUpdateChecker
 
       roots = settings.paths.map { |dir| app.root.join(dir) }
-      registry = Registry.new(roots: roots)
+      registry = Registry.new(roots: roots, loader: app.autoloaders.main)
       settings.registry = registry
       app.autoloaders.main.on_load do |_name, value, path|
         registry.record(target: value, path: path)

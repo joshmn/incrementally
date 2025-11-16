@@ -44,13 +44,17 @@ module Incrementally
 
     def reload_required?(current)
       return false if current == @baseline
-      return fallback(:file_set_changed) unless current.size == @baseline.size
       paths = current.keys.select { |file| current[file] != @baseline[file] }
-      return fallback(:file_set_changed) if paths.any? { |file| !@baseline.key?(file) }
+      added = paths.reject { |file| @baseline.key?(file) }
+      return fallback(:file_removed) unless current.size == @baseline.size + added.size
 
-      methods = @registry.update(paths)
+      @registry.update(paths, added: added) do |patches, autoloads|
+        unless patches.empty? && autoloads.empty?
+          ActiveSupport::Notifications.instrument('patch.incrementally', paths: paths, methods: patches.map(&:name),
+            autoloads: autoloads.to_h { |entry| [entry.path, entry.name] })
+        end
+      end
       @baseline = current
-      ActiveSupport::Notifications.instrument("patch.incrementally", paths: paths, methods: methods) unless methods.empty?
       false
     rescue ClassState
       Rails.logger.info { "[Incrementally] Full Rails reload (class state) #{paths.map { |path| path.delete_prefix("#{Rails.root}/") }.join(', ')}" }

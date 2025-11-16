@@ -141,6 +141,39 @@ RSpec.describe 'Reloading a Rails application' do
     expect(@previous.fetch('body')).to include('text' => 'Item Tea 15 CAD', 'private' => true)
   end
 
+  it 'registers, loads, edits and unloads a new class with Zeitwerk' do
+    file = 'extras/exchange.rb'
+    apps.each do |app|
+      File.write(File.join(app.root, file), "class Exchange; def self.symbol = 'EUR'; end")
+    end
+
+    edit(currency, from: "'$'", to: 'Exchange.symbol')
+    verify_patch('symbol')
+    expect(@previous.fetch('body').fetch('currency')).to eq('EUR')
+    expect(@previous.fetch('notifications').first.fetch('autoloads').values).to eq(['Exchange'])
+
+    edit(file, from: 'EUR', to: 'USD')
+    verify_patch('symbol')
+    expect(@previous.fetch('body').fetch('currency')).to eq('USD')
+
+    edit(currency, from: 'Exchange.symbol', to: "defined?(Exchange) || 'gone'")
+    apps.each { |app| File.delete(File.join(app.root, file)) }
+    verify_reload
+    expect(@previous.fetch('body').fetch('currency')).to eq('gone')
+  end
+
+  it 'supports new classes in loaded namespaces and checks the expected constant' do
+    apps.each do |app|
+      File.write(File.join(app.root, 'app/models/catalog/unit.rb'), "class Catalog::Unit; def self.name_for_price = 'JPY'; end")
+    end
+    edit(currency, from: "'$'", to: 'Catalog::Unit.name_for_price')
+    verify_patch('symbol')
+    expect(@previous.fetch('body').fetch('currency')).to eq('JPY')
+
+    apps.each { |app| File.write(File.join(app.root, 'extras/missing.rb'), 'class Incorrect; end') }
+    verify_reload
+  end
+
   it 'preserves lexical lookup across edits, reverts, and a structural change' do
     edit(label, from: '#{PREFIX}', to: '#{PREFIX.upcase}')
     verify_patch('call')
@@ -172,5 +205,55 @@ RSpec.describe 'Reloading a Rails application' do
     edit(label, from: '10 USD', to: '20 USD')
     edit('config/routes.rb', from: '/label', to: '/tag')
     verify_reload('/tag')
+  end
+
+  it 'handles file creation, rename and deletion' do
+    apps.each { |app| File.write(File.join(app.root, 'extras/extra.rb'), 'class Extra; end') }
+    verify_patch
+    expect(@previous.fetch('notifications').first.fetch('autoloads').values).to eq(['Extra'])
+
+    apps.each do |app|
+      File.rename(File.join(app.root, 'extras/extra.rb'), File.join(app.root, 'extras/moved.rb'))
+      File.write(File.join(app.root, 'extras/moved.rb'), 'class Moved; end')
+    end
+    verify_reload
+    apps.each { |app| File.delete(File.join(app.root, 'extras/moved.rb')) }
+    verify_reload
+  end
+
+  it 'recovers from a syntax error, then resumes patching' do
+    edit(label, from: 'def price', to: 'def price(')
+    errors = apps.map(&:request)
+    expect(errors.first.fetch('message')).to match(/syntax error/i)
+    expect(errors.last.fetch('error')).to eq(errors.first.fetch('error'))
+    expect(errors.last.fetch('message')).to match(/syntax error/i)
+
+    edit(label, from: 'def price(', to: 'def price')
+    verify_reload
+
+    edit(label, from: '10 USD', to: '12 USD')
+    verify_patch('price')
+  end
+
+  it 'waits for an active reader before replacing two methods' do
+    edit(label, from: 'retail', to: 'trade')
+    edit(currency, from: '$', to: '€')
+    baseline, candidate = apps.map { |app| app.request('overlap') }
+    expect(candidate).to include('reader' => [['retail', '$'], ['retail', '$']])
+    expect(candidate.fetch('writer')).to include('kind' => 'trade', 'currency' => '€')
+    expect(candidate.slice('reader', 'writer')).to eq(baseline.slice('reader', 'writer'))
+    expect(candidate.fetch('patches').flatten).to match_array(%w[kind symbol])
+  end
+
+  it 'matches Rails through a repeatable sequence of edits' do
+    random = Random.new(84921)
+    previous = '10 USD'
+    25.times do
+      price = "#{random.rand(100..999)} USD"
+      edit(label, from: previous, to: price)
+      verify_patch(*(price == previous ? [] : ['price']))
+      expect(@previous['body']['text']).to end_with(price)
+      previous = price
+    end
   end
 end
