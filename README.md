@@ -9,3 +9,7 @@ Add a new method or a whole new class and try it again.
 Change a constant or edit your routes and Rails reloads the app as usual. A patch skips `to_prepare`. Watch out for classes that save the result of a method call.
 
 Set `config.incrementally.paths` in development.rb to limit which directories get patched. Set it to `[]` to turn this off.
+
+The development log shows which methods changed. Set `config.incrementally.log = false` to turn that off.
+
+If you use `ActiveSupport::EventedFileUpdateChecker`, you can set `config.incrementally.latency` and `config.incrementally.debounce` in seconds.
