@@ -1,74 +1,122 @@
 # frozen_string_literal: true
 
 module Incrementally
-
   class Reloader
-    def initialize(app:, registry:)
+    def initialize(app:, registry:, watch:, signal:, &callback)
       @app = app
       @registry = registry
-      @code_watcher = app.reloaders.last
-      files, directories = app.watchable_args
-      @watch = WatchSet.new(files: files, directories: directories)
-      @baseline = @watch.snapshot
+      @watch = watch
+      @signal = signal
+      @callback = callback
+      @baseline = @watch.snapshot if @watch
+
+      ObjectSpace.define_finalizer(self, signal.finalizer) if signal
     end
 
-    def install
-      @app.reloader.check = method(:call)
-      @app.reloader.before_class_unload(&method(:reset))
-    end
-
-    def reset(*)
+    def execute
+      @signal&.clear
       @registry.clear
-      @baseline = @watch.snapshot
+      @baseline = @watch.snapshot if @watch
+      @callback.call
     end
 
-    def call
-      return true if other_updates?
+    def execute_if_updated
+      return false unless updated?
+
+      yield if block_given?
+      execute
+      true
+    end
+
+    def updated?
+      return evented_update? if @signal
+
       baseline = @baseline
       current = @watch.snapshot
+
       return false if baseline == current
 
       ActiveSupport::Dependencies.unload_interlock do
         current = @watch.snapshot unless baseline.equal?(@baseline)
-        other_updates? || reload_required?(current)
+        reload_required?(current)
       end
-    rescue SystemCallError
-      true
+    rescue SystemCallError => error
+      fallback(error.class.name)
     end
 
     private
 
-    def other_updates?
-      @app.reloaders.any? { |checker| !checker.equal?(@code_watcher) && checker.updated? }
+    def evented_update?
+      return false unless @signal.updated?
+
+      ActiveSupport::Dependencies.unload_interlock do
+        changes = @signal.drain
+        next fallback(:file_set_changed) unless changes
+        next false if changes.empty?
+        next fallback(:file_removed, changes.keys) if changes.value?(:removed)
+
+        added = changes.select { |_, kind| kind == :added }.keys
+        paths = changes.keys
+
+        if paths.size == added.size
+          paths |= @registry.modified_paths.select { |path| @signal.watching?(path) }
+        end
+
+        patch(paths, added)
+      end
     end
 
     def reload_required?(current)
       return false if current == @baseline
+
       paths = current.keys.select { |file| current[file] != @baseline[file] }
       added = paths.reject { |file| @baseline.key?(file) }
-      return fallback(:file_removed) unless current.size == @baseline.size + added.size
 
-      @registry.update(paths, added: added) do |patches, autoloads|
-        unless patches.empty? && autoloads.empty?
-          ActiveSupport::Notifications.instrument('patch.incrementally', paths: paths, methods: patches.map(&:name),
-            autoloads: autoloads.to_h { |entry| [entry.path, entry.name] })
-        end
+      if current.size != @baseline.size + added.size
+        return fallback(:file_removed, @baseline.keys - current.keys)
       end
+
+      return true if patch(paths, added)
+
       @baseline = current
       false
-    rescue ClassState
-      Rails.logger.info { "[Incrementally] Full Rails reload (class state) #{paths.map { |path| path.delete_prefix("#{Rails.root}/") }.join(', ')}" }
-      ActiveSupport::Notifications.instrument("fallback.incrementally", reason: :class_state, paths: paths)
-      true
-    rescue Unsupported
-      fallback(:unsupported_edit)
-    rescue StandardError, ScriptError => error
-      fallback(error.class.name)
     end
 
-    def fallback(reason)
-      Rails.logger.debug { "[Incrementally] Standard reload (#{reason})" }
-      ActiveSupport::Notifications.instrument("fallback.incrementally", reason: reason)
+    def patch(paths, added)
+      if @app.reloaders.any? { |checker| !checker.equal?(self) && checker.updated? }
+        return fallback(:other_watcher, paths)
+      end
+
+      started = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
+
+      @registry.update(paths, added: added, discover: !@signal.nil?) do |patches, autoloads|
+        instrument(paths, patches, autoloads, started) unless patches.empty? && autoloads.empty?
+      end
+
+      false
+    rescue ClassState
+      fallback(:class_state, paths)
+    rescue Unsupported
+      fallback(:unsupported_edit, paths)
+    rescue StandardError, ScriptError => error
+      fallback(error.class.name, paths)
+    end
+
+    def instrument(paths, patches, autoloads, started)
+      ActiveSupport::Notifications.instrument(
+        'patch.incrementally',
+        paths: paths | autoloads.map(&:path),
+        methods: patches.map(&:name),
+        changes: patches.group_by(&:path).transform_values { |group| group.map(&:label) },
+        autoloads: autoloads.to_h { |entry| [entry.path, entry.name] },
+        duration_ms: Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond) - started
+      )
+    end
+
+    def fallback(reason, paths = [])
+      @signal&.invalidate
+      ActiveSupport::Notifications.instrument('fallback.incrementally', reason: reason, paths: paths)
+
       true
     end
   end

@@ -22,6 +22,14 @@ class TestApp < Rails::Application
   config.action_dispatch.show_exceptions = :none
   config.active_support.deprecation = :raise
 
+  config.file_watcher = ActiveSupport::EventedFileUpdateChecker if ARGV.first.start_with?('evented')
+  config.incrementally.log = false if ARGV.first == 'silent'
+
+  if ARGV.first == 'evented_tuned'
+    config.incrementally.latency = 0.01
+    config.incrementally.debounce = 0.03
+  end
+
   config.incrementally.paths = ['app/models'] if ARGV.first == 'restricted'
   config.incrementally.paths = [] if ARGV.first == 'disabled'
 end
@@ -29,7 +37,17 @@ end
 scans = 0
 refreshes = 0
 
+if ARGV.first.start_with?('evented')
+  counter = TracePoint.new(:call) { scans += 1 }
+  counter.enable(target: Incrementally::WatchSet.instance_method(:snapshot))
+end
+
 TestApp.initialize!
+
+if ARGV.first == 'evented_manual'
+  manual = Rails.application.reloaders.last.instance_variable_get(:@signal)
+  manual.stop
+end
 
 if ARGV.first == 'shared'
   file = Rails.root.join('extras/currency.rb').to_s
@@ -66,6 +84,21 @@ while (line = $stdin.gets)
   TestApp::LOG.rewind
 
   begin
+    if manual && line.start_with?('changes ')
+      modified, added, removed = JSON.parse(line.delete_prefix('changes '))
+      manual.changed(modified, added, removed)
+      line = '/label'
+    end
+
+    if line.strip == 'wait_for_change'
+      watcher = Rails.application.reloaders.last
+      signal = watcher.instance_variable_get(:@signal) || watcher
+      raise 'Expected an evented file watcher' unless Rails.application.config.file_watcher == ActiveSupport::EventedFileUpdateChecker
+
+      Timeout.timeout(6) { sleep(0.001) until signal.updated? }
+      line = '/label'
+    end
+
     if line.strip == 'overlap'
       puts(JSON.generate(Overlap.new(client).run.merge(patches: patches)))
       next
