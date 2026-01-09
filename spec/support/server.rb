@@ -10,6 +10,9 @@ require 'stringio'
 require File.expand_path('overlap', __dir__)
 require 'incrementally' unless ARGV.first == 'rails'
 
+require 'lookbook' if ARGV.first.start_with?('lookbook')
+require 'incrementally/integrations/lookbook' if ARGV.first == 'lookbook_enabled'
+
 class TestApp < Rails::Application
   config.root = Dir.pwd
   config.load_defaults(Rails.gem_version.segments.first(2).join('.'))
@@ -32,6 +35,7 @@ class TestApp < Rails::Application
 
   config.incrementally.paths = ['app/models'] if ARGV.first == 'restricted'
   config.incrementally.paths = [] if ARGV.first == 'disabled'
+  config.lookbook.component_paths = ['extras'] if defined?(Lookbook)
 end
 
 scans = 0
@@ -47,6 +51,12 @@ TestApp.initialize!
 if ARGV.first == 'evented_manual'
   manual = Rails.application.reloaders.last.instance_variable_get(:@signal)
   manual.stop
+end
+
+if defined?(Lookbook)
+  preview = Lookbook::Engine.reloaders.reloaders.find { |watcher| watcher.name == :previews }
+  parser_calls = TracePoint.new(:call) { refreshes += 1 }
+  parser_calls.enable(target: Lookbook::Engine.parser.method(:parse))
 end
 
 if ARGV.first == 'shared'
@@ -96,6 +106,11 @@ while (line = $stdin.gets)
       raise 'Expected an evented file watcher' unless Rails.application.config.file_watcher == ActiveSupport::EventedFileUpdateChecker
 
       Timeout.timeout(6) { sleep(0.001) until signal.updated? }
+      line = '/label'
+    end
+
+    if line.strip == 'wait_for_preview'
+      Timeout.timeout(6) { sleep(0.01) until preview.updated? && preview.last_changes }
       line = '/label'
     end
 

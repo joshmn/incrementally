@@ -4,6 +4,7 @@ module Incrementally
   class Railtie < Rails::Railtie
     config.incrementally = ActiveSupport::OrderedOptions.new
     config.incrementally.paths = ['.']
+    config.incrementally.integrations = []
     config.incrementally.log = true
     config.incrementally.latency = nil
     config.incrementally.debounce = nil

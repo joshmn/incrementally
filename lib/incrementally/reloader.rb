@@ -9,6 +9,7 @@ module Incrementally
       @signal = signal
       @callback = callback
       @baseline = @watch.snapshot if @watch
+      @integrations = app.config.incrementally.integrations.filter_map { |integration| integration.attach(app) }
 
       ObjectSpace.define_finalizer(self, signal.finalizer) if signal
     end
@@ -34,7 +35,7 @@ module Incrementally
       baseline = @baseline
       current = @watch.snapshot
 
-      return false if baseline == current
+      return integration_update? if baseline == current
 
       ActiveSupport::Dependencies.unload_interlock do
         current = @watch.snapshot unless baseline.equal?(@baseline)
@@ -46,8 +47,12 @@ module Incrementally
 
     private
 
+    def integration_update?
+      @integrations.any?(&:updated?) && fallback(:other_watcher)
+    end
+
     def evented_update?
-      return false unless @signal.updated?
+      return integration_update? unless @signal.updated?
 
       ActiveSupport::Dependencies.unload_interlock do
         changes = @signal.drain
@@ -88,8 +93,10 @@ module Incrementally
       end
 
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
+      callbacks = @integrations.filter_map { |integration| integration.prepare(paths) }
 
       @registry.update(paths, added: added, discover: !@signal.nil?) do |patches, autoloads|
+        callbacks.each(&:call)
         instrument(paths, patches, autoloads, started) unless patches.empty? && autoloads.empty?
       end
 
