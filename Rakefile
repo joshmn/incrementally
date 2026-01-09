@@ -9,3 +9,10 @@ desc 'Time the first request after a method change with and without Incrementall
 task :benchmark do
   ruby('benchmark/reload.rb')
 end
+
+namespace :benchmark do
+  desc 'Compare edits, full reloads, logging and file watcher delays'
+  task :edits do
+    ruby('benchmark/edits.rb', '69', '1000', '250')
+  end
+end
