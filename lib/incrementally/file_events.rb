@@ -51,6 +51,14 @@ module Incrementally
       @events_lock.synchronize { @reported = ready? }
     end
 
+    def partial?
+      true
+    end
+
+    def changes
+      @events_lock.synchronize { @pending.dup }
+    end
+
     def drain
       @events_lock.synchronize do
         return {} unless ready?

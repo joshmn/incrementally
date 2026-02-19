@@ -15,9 +15,7 @@ module Incrementally
       next unless Rails.env.development? && settings.paths.any?
       next unless app.config.reloading_enabled? && app.config.reload_classes_only_on_change
       next if app.config.allow_concurrency == :unsafe || app.config.eager_load
-      next unless WatcherFactory.supported?(app.config.file_watcher)
-
-      LogSubscriber.attach_to :incrementally if settings.log
+      next unless RailsAdapter.supported?(app.config.file_watcher)
 
       roots = settings.paths.map { |dir| app.root.join(dir) }
       registry = Registry.new(roots: roots, loader: app.autoloaders.main)
@@ -27,7 +25,7 @@ module Incrementally
       end
 
       app.config.after_initialize do
-        app.config.file_watcher = WatcherFactory.new(app: app, registry: registry)
+        RailsAdapter.install(app: app, registry: registry)
       end
     end
   end

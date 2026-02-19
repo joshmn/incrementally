@@ -1,0 +1,25 @@
+# frozen_string_literal: true
+
+module Incrementally
+  class ReloadCheck
+    def initialize(reloaders:, code_reloader:)
+      @reloaders = reloaders
+      @code_reloader = code_reloader
+    end
+
+    def call
+      changed = @reloaders.select(&:updated?)
+      return false if changed.empty?
+      return true unless changed.any? { |reloader| reloader.equal?(@code_reloader) }
+
+      ActiveSupport::Dependencies.unload_interlock do
+        if changed.one?
+          !@code_reloader.reload_incrementally
+        else
+          @code_reloader.defer
+          true
+        end
+      end
+    end
+  end
+end

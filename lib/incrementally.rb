@@ -11,8 +11,9 @@ require 'incrementally/loaded_file'
 require 'incrementally/registry'
 require 'incrementally/log_subscriber'
 require 'incrementally/watch_set'
-require 'incrementally/reloader'
-require 'incrementally/watcher_factory'
+require 'incrementally/code_reloader'
+require 'incrementally/reload_check'
+require 'incrementally/rails_adapter'
 require 'incrementally/railtie'
 
 module Incrementally

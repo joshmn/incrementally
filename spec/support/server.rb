@@ -26,6 +26,8 @@ class TestApp < Rails::Application
   config.active_support.deprecation = :raise
 
   config.file_watcher = ActiveSupport::EventedFileUpdateChecker if ARGV.first.start_with?('evented')
+  config.file_watcher = Class.new(ActiveSupport::FileUpdateChecker) if ARGV.first == 'custom'
+  config.reload_classes_only_on_change = false if ARGV.first == 'always'
   config.incrementally.log = false if ARGV.first == 'silent'
 
   if ARGV.first == 'evented_tuned'
@@ -38,6 +40,7 @@ class TestApp < Rails::Application
   config.lookbook.component_paths = ['extras'] if defined?(Lookbook)
 end
 
+configured_watcher = TestApp.config.file_watcher
 scans = 0
 refreshes = 0
 
@@ -48,8 +51,12 @@ end
 
 TestApp.initialize!
 
+code_reloader = Rails.application.reloaders.find do |reloader|
+  defined?(Incrementally::CodeReloader) && reloader.is_a?(Incrementally::CodeReloader)
+end
+
 if ARGV.first == 'evented_manual'
-  manual = Rails.application.reloaders.last.instance_variable_get(:@signal)
+  manual = code_reloader.watcher
   manual.stop
 end
 
@@ -73,6 +80,9 @@ client = Rack::MockRequest.new(Rails.application)
 patches = []
 notifications = []
 unloads = 0
+prepares = 0
+
+Rails.application.reloader.to_prepare { prepares += 1 }
 
 Rails.application.reloader.after_class_unload { unloads += 1 }
 ActiveSupport::Notifications.subscribe('patch.incrementally') do |event|
@@ -94,6 +104,32 @@ while (line = $stdin.gets)
   TestApp::LOG.rewind
 
   begin
+    case line.strip
+    when 'probe'
+      puts(JSON.generate(
+        updated: Array.new(2) { code_reloader.updated? },
+        changes: code_reloader.watcher.changes,
+        currency: Currency.new.symbol,
+        notifications: notifications,
+        unloads: unloads
+      ))
+      next
+    when 'configuration'
+      puts(JSON.generate(
+        restored: Rails.application.config.file_watcher.equal?(configured_watcher),
+        incremental: !code_reloader.nil?,
+        check: Rails.application.reloader.check.is_a?(Incrementally::ReloadCheck)
+      ))
+      next
+    when 'reload!'
+      Rails.application.reloader.reload!
+      line = '/label'
+    when 'wrap'
+      currency = Rails.application.reloader.wrap { Currency.new.symbol }
+      puts(JSON.generate(currency: currency, patches: patches, unloads: unloads, prepares: prepares))
+      next
+    end
+
     if manual && line.start_with?('changes ')
       modified, added, removed = JSON.parse(line.delete_prefix('changes '))
       manual.changed(modified, added, removed)
@@ -101,8 +137,7 @@ while (line = $stdin.gets)
     end
 
     if line.strip == 'wait_for_change'
-      watcher = Rails.application.reloaders.last
-      signal = watcher.instance_variable_get(:@signal) || watcher
+      signal = code_reloader || Rails.application.reloaders.to_a.last
       raise 'Expected an evented file watcher' unless Rails.application.config.file_watcher == ActiveSupport::EventedFileUpdateChecker
 
       Timeout.timeout(6) { sleep(0.001) until signal.updated? }
@@ -125,7 +160,7 @@ while (line = $stdin.gets)
 
     result = {
       status: response.status,
-      body: JSON.parse(response.body),
+      body: response.media_type == 'application/json' ? JSON.parse(response.body) : response.body,
       identity: Catalog::Label.object_id,
       elapsed: elapsed,
       extra_classes: response['X-Benchmark-Classes'].to_i,
@@ -134,6 +169,7 @@ while (line = $stdin.gets)
       patches: patches,
       notifications: notifications,
       logs: TestApp::LOG.string.lines.grep(/\[Incrementally\]/).map(&:strip),
+      prepares: prepares,
       unloads: unloads
     }
   rescue StandardError, ScriptError => error
