@@ -2,7 +2,8 @@
 
 module Incrementally
   class ReloadCheck
-    def initialize(reloaders:, code_reloader:)
+    def initialize(reloaders:, code_reloader:, &prepare)
+      @prepare = prepare
       @reloaders = reloaders
       @code_reloader = code_reloader
     end
@@ -14,7 +15,7 @@ module Incrementally
 
       ActiveSupport::Dependencies.unload_interlock do
         if changed.one?
-          !@code_reloader.reload_incrementally
+          !@code_reloader.reload_incrementally(&@prepare)
         else
           @code_reloader.defer
           true

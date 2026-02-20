@@ -6,7 +6,7 @@ Add `gem 'incrementally', group: :development` to your Gemfile and restart Rails
 
 Add a new method or a whole new class and try it again.
 
-Change a constant or edit your routes and Rails reloads the app as usual. A patch skips `to_prepare`. Watch out for classes that save the result of a method call.
+Change a constant or edit your routes and Rails reloads the app as usual. Rails runs `to_prepare` after a patch too. Watch out for classes that save the result of a method call.
 
 Set `config.incrementally.paths` in development.rb to limit which directories get patched. Set it to `[]` to turn this off.
 

@@ -35,7 +35,7 @@ module Incrementally
       fallback(:other_watcher, watcher.changes.to_h.keys)
     end
 
-    def reload_incrementally
+    def reload_incrementally(&prepare)
       changes = watcher.drain
       return fallback(:file_set_changed) unless changes
       return defer if changes.empty? && @integrations.any?(&:updated?)
@@ -49,17 +49,26 @@ module Incrementally
         paths |= @registry.modified_paths.select { |path| watcher.watching?(path) }
       end
 
-      patch(paths, added)
-      true
+      changed = patch(paths, added)
     rescue ClassState
       fallback(:class_state, paths)
     rescue Unsupported
       fallback(:unsupported_edit, paths)
     rescue StandardError, ScriptError => error
       fallback(error.class.name, paths || [])
+    else
+      run_prepare_callbacks(prepare) if changed && prepare
+      true
     end
 
     private
+
+    def run_prepare_callbacks(prepare)
+      prepare.call
+    rescue StandardError, ScriptError
+      watcher.invalidate
+      raise
+    end
 
     def patch(paths, added)
       started = Process.clock_gettime(Process::CLOCK_MONOTONIC, :float_millisecond)
@@ -67,7 +76,10 @@ module Incrementally
 
       @registry.update(paths, added: added, discover: watcher.partial?) do |patches, autoloads|
         callbacks.each(&:call)
-        instrument(paths, patches, autoloads, started) unless patches.empty? && autoloads.empty?
+        next false if patches.empty? && autoloads.empty?
+
+        instrument(paths, patches, autoloads, started)
+        true
       end
     end
 

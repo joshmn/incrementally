@@ -37,7 +37,10 @@ module Incrementally
       watcher = build_watcher(files, directories)
       integrations = @app.config.incrementally.integrations.filter_map { |integration| integration.attach(@app) }
       reloader = CodeReloader.new(watcher: watcher, registry: @registry, integrations: integrations, &callback)
-      @app.reloader.check = ReloadCheck.new(reloaders: @app.reloaders, code_reloader: reloader)
+      @app.reloader.check = ReloadCheck.new(reloaders: @app.reloaders, code_reloader: reloader) do
+        @app.reloader.prepare!
+      end
+
       reloader
     end
 
