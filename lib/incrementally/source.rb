@@ -4,7 +4,7 @@ module Incrementally
   class Source
     attr_reader :names, :definitions, :structure, :headers, :directive
 
-    def initialize(text)
+    def initialize(text, target: nil)
       source = text.dup.force_encoding(Encoding::UTF_8)
       raise Unsupported unless source.valid_encoding?
 
@@ -14,6 +14,7 @@ module Incrementally
       raise Unsupported unless tree.magic_comments.all? { |item| item.key == 'frozen_string_literal' }
 
       @directive = tree.magic_comments.first&.value
+      @target = target
       @names = []
       @headers = []
       @definitions = {}
@@ -22,6 +23,7 @@ module Incrementally
       @visibility = :public
 
       parse_scope(tree.value.statements)
+      @controller.check_conflicts!(definitions) if @controller
       raise Unsupported if @accessors.any? { |name| definitions.key?([false, name]) }
     end
 
@@ -83,23 +85,7 @@ module Incrementally
 
         definitions[definition.key] = definition
       when Prism::CallNode
-        raise Unsupported if item.receiver || item.block
-
-        if %i[private protected public].include?(item.name) && !item.arguments
-          @visibility = item.name
-          return
-        end
-
-        raise Unsupported unless %i[attr_reader attr_writer attr_accessor].include?(item.name)
-        raise Unsupported unless item.arguments && item.arguments.arguments.all?(Prism::SymbolNode)
-
-        item.arguments.arguments.each do |argument|
-          name = argument.unescaped
-          @accessors << name.to_sym unless item.name == :attr_writer
-          @accessors << "#{name}=".to_sym unless item.name == :attr_reader
-        end
-
-        @structure << [@visibility, item.slice]
+        parse_call(item)
       when Prism::ConstantWriteNode
         raise Unsupported unless immutable?(item.value)
 
@@ -107,6 +93,30 @@ module Incrementally
       else
         raise Unsupported
       end
+    end
+
+    def parse_call(item)
+      raise Unsupported if item.receiver || item.block
+
+      if %i[private protected public].include?(item.name) && !item.arguments
+        @visibility = item.name
+        return
+      end
+
+      if %i[attr_reader attr_writer attr_accessor].include?(item.name)
+        raise Unsupported unless item.arguments && item.arguments.arguments.all?(Prism::SymbolNode)
+
+        item.arguments.arguments.each do |argument|
+          name = argument.unescaped
+          @accessors << name.to_sym unless item.name == :attr_writer
+          @accessors << "#{name}=".to_sym unless item.name == :attr_reader
+        end
+      else
+        @controller ||= ControllerDeclarations.new(@target)
+        @controller.record(item)
+      end
+
+      @structure << [@visibility, item.slice]
     end
 
     def immutable?(node, frozen: false)

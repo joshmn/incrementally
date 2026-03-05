@@ -40,7 +40,7 @@ module Incrementally
         pending[path] = current
         next [] if current.source == previous.source
 
-        plan(target: current.target, path: path, before: Source.new(previous.source), after: Source.new(current.source))
+        plan(target: current.target, path: path, previous: previous.source, current: current.source)
       end
 
       if discover
@@ -68,7 +68,9 @@ module Incrementally
       Autoload.new(@loader, path)
     end
 
-    def plan(target:, path:, before:, after:)
+    def plan(target:, path:, previous:, current:)
+      before = Source.new(previous, target: target)
+      after = Source.new(current, target: target)
       changes = after.changes_from(before)
       scope = after.names.reduce(Object) do |parent, name|
         raise Unsupported if parent.autoload?(name, false)

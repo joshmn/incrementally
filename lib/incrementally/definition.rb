@@ -6,7 +6,7 @@ module Incrementally
 
     def initialize(node, visibility:)
       raise Unsupported if node.receiver && !node.receiver.is_a?(Prism::SelfNode)
-      raise Unsupported if node.body && !node.body.is_a?(Prism::StatementsNode)
+      raise Unsupported unless node.body.nil? || node.body.is_a?(Prism::StatementsNode) || node.body.is_a?(Prism::BeginNode)
 
       @singleton = !node.receiver.nil?
       @name = node.name
