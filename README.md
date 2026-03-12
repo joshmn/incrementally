@@ -13,3 +13,5 @@ Set `config.incrementally.paths` in development.rb to limit which directories ge
 The development log shows which methods changed. Set `config.incrementally.log = false` to turn that off.
 
 If you use `ActiveSupport::EventedFileUpdateChecker`, you can set `config.incrementally.latency` and `config.incrementally.debounce` in seconds.
+
+Put `# incrementally: off` at the top of a file to have Rails reload the app whenever you change it.
