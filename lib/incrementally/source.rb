@@ -5,40 +5,44 @@ module Incrementally
     attr_reader :names, :definitions, :structure, :headers, :directive
 
     def initialize(text, target: nil)
-      source = text.dup.force_encoding(Encoding::UTF_8)
-      raise Unsupported unless source.valid_encoding?
-
-      tree = Prism.parse(source)
-      raise Unsupported unless tree.success? && !tree.data_loc
-      raise Unsupported if Prism.lex(source).value.any? { |token, _| token.type == :HEREDOC_START }
-      raise Unsupported unless tree.magic_comments.all? { |item| item.key == 'frozen_string_literal' }
-
-      @directive = tree.magic_comments.first&.value
+      file = ParsedFile.new(text)
+      @directive = file.directive
       @target = target
       @names = []
       @headers = []
       @definitions = {}
       @accessors = []
-      @structure = [directive]
+      @structure = Structure.new
       @visibility = :public
 
-      parse_scope(tree.value.statements)
+      parse_scope(file.statements)
       @controller.check_conflicts!(definitions) if @controller
-      raise Unsupported if @accessors.any? { |name| definitions.key?([false, name]) }
+      raise Unsupported, 'An accessor and a method have the same name' if @accessors.any? { |name| definitions.key?([false, name]) }
     end
 
     def changes_from(previous)
-      raise Unsupported unless structure == previous.structure
+      raise Unsupported, 'The frozen_string_literal directive changed' unless directive == previous.directive
+      structure.check!(previous.structure)
 
       previous.definitions.each do |key, original|
-        raise Unsupported unless definitions[key]&.visibility == original.visibility
+        current = definitions[key]
+        unless current
+          raise Unsupported.new("#{original.name} was removed or renamed", line: original.line).at(previous: true)
+        end
+
+        if current.visibility != original.visibility
+          raise Unsupported.new("The visibility of #{current.name} changed", line: current.line)
+        end
       end
 
       changes = definitions.filter_map do |key, definition|
         definition unless definition.same_as?(previous.definitions[key])
       end
 
-      raise ClassState if changes.any? && (class_state? || previous.class_state?)
+      if changes.any?
+        check_class_state!
+        previous.check_class_state!(previous: true)
+      end
 
       changes
     end
@@ -47,22 +51,36 @@ module Incrementally
       definitions.each_value.any?(&:class_state?)
     end
 
+    protected
+
+    def check_class_state!(previous: false)
+      method = definitions.each_value.find(&:class_state?)
+      return unless method
+
+      raise ClassState.new("#{method.name} accesses state that may survive the edit", line: method.state_line).at(previous: previous)
+    end
+
     private
 
     def parse_scope(statements)
-      raise Unsupported unless statements.body.one?
+      unless statements.body.one?
+        extra = statements.body[1]
+        raise Unsupported.new('Expected a single class or module', line: extra&.location&.start_line)
+      end
 
       node = statements.body.first
-      raise Unsupported unless node.is_a?(Prism::ClassNode) || node.is_a?(Prism::ModuleNode)
+      unless node.is_a?(Prism::ClassNode) || node.is_a?(Prism::ModuleNode)
+        raise Unsupported.new('Expected a class or module', line: node.location.start_line)
+      end
 
       names = constant_names(node.constant_path)
       @names.concat(names)
       @headers << "#{node.is_a?(Prism::ClassNode) ? 'class' : 'module'} #{names.join('::')}"
       superclass = node.superclass if node.is_a?(Prism::ClassNode)
-      @structure << [headers.last, superclass&.slice]
+      structure.record(node, :scope, headers.last, superclass&.slice)
 
       return unless node.body
-      raise Unsupported unless node.body.is_a?(Prism::StatementsNode)
+      raise Unsupported, 'Unsupported class or module body' unless node.body.is_a?(Prism::StatementsNode)
 
       nested = node.body.body.first
       return parse_scope(node.body) if nested.is_a?(Prism::ModuleNode) || nested.is_a?(Prism::ClassNode)
@@ -72,7 +90,7 @@ module Incrementally
 
     def constant_names(node)
       return [node.name] if node.is_a?(Prism::ConstantReadNode)
-      raise Unsupported unless node.is_a?(Prism::ConstantPathNode) && node.parent
+      raise Unsupported, 'The class or module name is dynamic' unless node.is_a?(Prism::ConstantPathNode) && node.parent
 
       constant_names(node.parent) + [node.name]
     end
@@ -81,22 +99,26 @@ module Incrementally
       case item
       when Prism::DefNode
         definition = Definition.new(item, visibility: @visibility)
-        raise Unsupported if definitions.key?(definition.key)
+        raise Unsupported, "#{item.name} is defined more than once" if definitions.key?(definition.key)
 
         definitions[definition.key] = definition
       when Prism::CallNode
         parse_call(item)
       when Prism::ConstantWriteNode
-        raise Unsupported unless immutable?(item.value)
+        raise Unsupported, "#{item.name} is not a known immutable value" unless immutable?(item.value)
 
-        @structure << item.slice
+        structure.record(item, :constant, item.name, item.slice)
       else
-        raise Unsupported
+        kind = item.type.to_s.delete_suffix('_node').tr('_', ' ')
+        raise Unsupported, "Unsupported #{kind} in the class or module body"
       end
+    rescue Unsupported => error
+      raise error.at(line: item.location.start_line, detail: 'Unsupported method definition')
     end
 
     def parse_call(item)
-      raise Unsupported if item.receiver || item.block
+      raise Unsupported, "#{item.name} has a block that may retain old code" if item.block
+      raise Unsupported if item.receiver
 
       if %i[private protected public].include?(item.name) && !item.arguments
         @visibility = item.name
@@ -116,7 +138,18 @@ module Incrementally
         @controller.record(item)
       end
 
-      @structure << [@visibility, item.slice]
+      structure.record(item, :call, item.name, @visibility, item.slice)
+    rescue Unsupported => error
+      detail = case item.name
+      when :include, :extend, :prepend
+        "#{item.name} can change method lookup or retain an old method"
+      when :alias_method
+        'alias_method can retain the previous implementation'
+      else
+        "Cannot patch files that call #{item.name} at class level"
+      end
+
+      raise error.at(detail: detail)
     end
 
     def immutable?(node, frozen: false)

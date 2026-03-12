@@ -31,16 +31,22 @@ module Incrementally
       true
     end
 
-    def defer
-      fallback(:other_watcher, watcher.changes.to_h.keys)
+    def defer(others = [])
+      names = others.filter_map { |other| other.class.name }.uniq
+      detail = names.empty? ? 'Another watcher also reported a change' : "Also changed according to #{names.join(', ')}"
+
+      fallback(:other_watcher, watcher.changes.to_h.keys, detail: detail)
     end
 
     def reload_incrementally(&prepare)
       changes = watcher.drain
-      return fallback(:file_set_changed) unless changes
+      return fallback(:file_set_changed, [], detail: 'The watcher lost track of the changed files') unless changes
       return defer if changes.empty? && @integrations.any?(&:updated?)
       return true if changes.empty?
-      return fallback(:file_removed, changes.keys) if changes.value?(:removed)
+
+      if changes.value?(:removed)
+        return fallback(:file_removed, changes.keys, path: changes.key(:removed))
+      end
 
       paths = changes.keys
       added = changes.select { |_, kind| kind == :added }.keys
@@ -50,10 +56,8 @@ module Incrementally
       end
 
       changed = patch(paths, added)
-    rescue ClassState
-      fallback(:class_state, paths)
-    rescue Unsupported
-      fallback(:unsupported_edit, paths)
+    rescue Unsupported => error
+      fallback(error.reason, paths || [], **error.payload)
     rescue StandardError, ScriptError => error
       fallback(error.class.name, paths || [])
     else
@@ -94,9 +98,9 @@ module Incrementally
       )
     end
 
-    def fallback(reason, paths = [])
+    def fallback(reason, paths = [], **details)
       watcher.invalidate
-      ActiveSupport::Notifications.instrument('fallback.incrementally', reason: reason, paths: paths)
+      ActiveSupport::Notifications.instrument('fallback.incrementally', reason: reason, paths: paths, **details)
 
       false
     end

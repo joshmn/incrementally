@@ -12,24 +12,30 @@ module Incrementally
       @line = definition.line
       @references = definition.references - (previous ? previous.references : [])
 
-      raise Unsupported if @owner.frozen? || !definition.ordinary_hook?(target)
+      raise Unsupported, "#{target.name} is frozen" if @owner.frozen?
+      raise Unsupported, "#{label} has a custom method definition hook" unless definition.ordinary_hook?(target)
 
       if previous
+        raise Unsupported, "#{label} is no longer defined here" unless defined_here?
+
         @original = @owner.instance_method(name)
-        raise Unsupported unless @original.owner.equal?(@owner) && !aliased?
-        raise Unsupported unless @original.source_location == [path, previous.line]
+        raise Unsupported, "#{label} has a different owner" unless @original.owner.equal?(@owner)
+        raise Unsupported, "#{label} has an alias that would keep the old method" if aliased?
+        raise Unsupported, "#{label} was redefined elsewhere" unless @original.source_location == [path, previous.line]
 
         @visibility = visibility
       else
-        raise Unsupported if defined_here?
+        raise Unsupported, "#{label} already exists" if defined_here?
 
         @visibility = definition.visibility
       end
 
-      raise Unsupported if !@owner.equal?(target) && @visibility != :public
+      raise Unsupported, "#{label} is a nonpublic class method" if !@owner.equal?(target) && @visibility != :public
 
       @code = build(source: source, definition: definition)
-      raise Unsupported unless Prism.parse(@code).success?
+      raise Unsupported, "Could not compile #{label} in isolation" unless Prism.parse(@code).success?
+    rescue Unsupported => error
+      raise error.at(path: path, line: definition.line)
     end
 
     def apply

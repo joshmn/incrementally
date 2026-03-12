@@ -41,10 +41,10 @@ module Incrementally
         return unless updated?
 
         changes = @preview.last_changes
-        raise Unsupported unless changes && changes[:added] == [] && changes[:removed] == []
+        raise Unsupported, 'Lookbook reported a change to its file list' unless changes && changes[:added] == [] && changes[:removed] == []
 
         modified = changes.fetch(:modified)
-        raise Unsupported unless modified.any? && modified.all? { |file| component?(file) && paths.include?(file) }
+        raise Unsupported, 'Lookbook also needs to refresh other files' unless modified.any? && modified.all? { |file| component?(file) && paths.include?(file) }
 
         -> { refresh(changes) }
       end
@@ -56,7 +56,7 @@ module Incrementally
       end
 
       def refresh(changes)
-        raise Unsupported unless @preview.last_changes.equal?(changes)
+        raise Unsupported, 'Lookbook received another change during the patch' unless @preview.last_changes.equal?(changes)
 
         @preview.execute_if_updated
       end

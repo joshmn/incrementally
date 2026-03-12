@@ -35,12 +35,16 @@ module Incrementally
           next []
         end
 
-        previous = @loaded.fetch(path) { raise Unsupported }
+        raise Unsupported, 'Outside the configured Ruby paths' unless path.start_with?(*@roots) && path.end_with?('.rb')
+
+        previous = @loaded.fetch(path) { raise Unsupported, 'No loaded definition was recorded for this file' }
         current = LoadedFile.new(target: previous.target, path: path)
         pending[path] = current
         next [] if current.source == previous.source
 
         plan(target: current.target, path: path, previous: previous.source, current: current.source)
+      rescue Unsupported => error
+        raise error.at(path: path)
       end
 
       if discover
@@ -50,7 +54,7 @@ module Incrementally
         end
       end
 
-      raise Unsupported unless autoloads.map(&:name).uniq.size == autoloads.size
+      raise Unsupported, 'Multiple files define the same constant' unless autoloads.map(&:name).uniq.size == autoloads.size
 
       apply(patches) { autoloads.each(&:register) }
       @loaded.merge!(pending)
@@ -63,22 +67,29 @@ module Incrementally
     private
 
     def prepare_autoload(path)
-      raise Unsupported unless path.start_with?(*@roots) && path.end_with?('.rb')
+      raise Unsupported, 'Outside the configured Ruby paths' unless path.start_with?(*@roots) && path.end_with?('.rb')
 
       Autoload.new(@loader, path)
+    rescue Unsupported => error
+      raise error.at(path: path, detail: 'Zeitwerk cannot register this file for autoload')
     end
 
     def plan(target:, path:, previous:, current:)
-      before = Source.new(previous, target: target)
       after = Source.new(current, target: target)
+      begin
+        before = Source.new(previous, target: target)
+      rescue Unsupported => error
+        raise error.at(previous: true)
+      end
+
       changes = after.changes_from(before)
       scope = after.names.reduce(Object) do |parent, name|
-        raise Unsupported if parent.autoload?(name, false)
+        raise Unsupported, 'The namespace is waiting to be autoloaded' if parent.autoload?(name, false)
 
         parent.const_get(name, false)
       end
 
-      raise Unsupported unless scope.equal?(target) && target.name == after.names.join('::')
+      raise Unsupported, 'The loaded constant no longer matches the file' unless scope.equal?(target) && target.name == after.names.join('::')
 
       changes.map do |definition|
         Patch.new(

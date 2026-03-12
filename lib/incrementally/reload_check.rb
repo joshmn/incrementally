@@ -17,7 +17,7 @@ module Incrementally
         if changed.one?
           !@code_reloader.reload_incrementally(&@prepare)
         else
-          @code_reloader.defer
+          @code_reloader.defer(changed.reject { |reloader| reloader.equal?(@code_reloader) })
           true
         end
       end

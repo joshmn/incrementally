@@ -38,8 +38,12 @@ RSpec.describe 'Development notifications' do
     result = @app.request
 
     expect(result.fetch('patches')).to be_empty
-    expect(result.fetch('notifications')).to eq([{ 'paths' => [File.join(@app.root, label)], 'reason' => 'unsupported_edit' }])
-    expect(result.fetch('logs')).to contain_exactly(include("[Incrementally] Full Rails reload (unsupported edit) #{label}"))
+    path = File.join(@app.root, label)
+    expect(result.fetch('notifications')).to eq([{
+      'paths' => [path], 'reason' => 'unsupported_edit',
+      'path' => path, 'line' => 4, 'detail' => 'The superclass changed'
+    }])
+    expect(result.fetch('logs')).to contain_exactly(include("Full Rails reload (unsupported edit) #{label}:4 — The superclass changed"))
   end
 
   it 'keeps both notifications available when the built-in subscriber is disabled' do
@@ -51,6 +55,8 @@ RSpec.describe 'Development notifications' do
     @app.edit(label, from: 'class Label', to: 'class Label < Object')
     fallback = @app.request
     expect(fallback.fetch('logs')).to be_empty
-    expect(fallback.fetch('notifications').first.fetch('reason')).to eq('unsupported_edit')
+    expect(fallback.fetch('notifications').first).to include(
+      'reason' => 'unsupported_edit', 'line' => 4, 'detail' => 'The superclass changed'
+    )
   end
 end

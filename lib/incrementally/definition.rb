@@ -48,6 +48,10 @@ module Incrementally
       other && code == other.code && line == other.line
     end
 
+    def state_line
+      @class_state_access.location.start_line
+    end
+
     def class_state?
       !@class_state_access.nil?
     end

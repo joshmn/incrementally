@@ -19,11 +19,24 @@ module Incrementally
 
     def fallback(event)
       info do
-        reason = event.payload.fetch(:reason).to_s.tr('_', ' ')
-        paths = event.payload.fetch(:paths).map { |path| relative(path) }
+        payload = event.payload
+        reason = payload.fetch(:reason).to_s.tr('_', ' ')
+        paths = payload.fetch(:paths).map { |path| relative(path) }
         message = "[Incrementally] Full Rails reload (#{reason})"
 
-        paths.empty? ? message : "#{message} #{paths.join(', ')}"
+        if payload[:path]
+          path = relative(payload[:path])
+          paths.delete(path)
+          path = "#{path}:#{payload[:line]}" if payload[:line]
+          path = "#{path} (previous version)" if payload[:previous]
+          message = "#{message} #{path}"
+        elsif paths.any?
+          message = "#{message} #{paths.join(', ')}"
+        end
+
+        message = "#{message} — #{payload[:detail]}" if payload[:detail]
+        message = "#{message} (also changed #{paths.join(', ')})" if payload[:path] && paths.any?
+        message
       end
     end
 

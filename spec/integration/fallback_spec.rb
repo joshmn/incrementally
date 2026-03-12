@@ -1,0 +1,61 @@
+# frozen_string_literal: true
+
+RSpec.describe 'Explaining a full reload' do
+  let(:currency) { 'extras/currency.rb' }
+  let(:controller) { 'app/controllers/labels_controller.rb' }
+  let(:mode) { 'incremental' }
+  let(:app) { Application.new(mode: mode) }
+
+  after { app.close }
+
+  it 'identifies the declaration that rejected the batch without printing its arguments' do
+    app.request
+    app.edit(currency, from: '$', to: 'EUR')
+    app.edit('app/models/product.rb', from: 'presence: true', to: "presence: { message: 'private message' }")
+    result = app.request
+    product = File.join(app.root, 'app/models/product.rb')
+    event = result.fetch('notifications').fetch(0)
+
+    expect(result).to include(
+      'body' => include('currency' => 'EUR'), 'patches' => [], 'unloads' => 1,
+      'logs' => [include('app/models/product.rb:4', 'validates', currency)],
+      'notifications' => [include('reason' => 'unsupported_edit', 'path' => product, 'line' => 4,
+                                  'detail' => include('validates'), 'paths' => contain_exactly(product, File.join(app.root, currency)))]
+    )
+    expect([event, result['logs']].to_s).not_to include('private message')
+  end
+
+  it 'reloads an opted-out file, including the edit that removes the marker' do
+    app.request
+    marker = "# incrementally: off\n"
+    app.edit(currency, from: 'class Currency', to: "#{marker}class Currency")
+    opted_out = app.request
+    app.edit(currency, from: '$', to: 'EUR')
+    edited = app.request
+    app.edit(currency, from: marker, to: '')
+    restored = app.request
+    app.edit(currency, from: 'EUR', to: 'JPY')
+
+    expect([opted_out, edited, restored, app.request]).to match([
+      include('unloads' => 1, 'logs' => [include('extras/currency.rb:3', '# incrementally: off')]),
+      include('unloads' => 2, 'body' => include('currency' => 'EUR'), 'patches' => []),
+      include('unloads' => 3, 'logs' => [include('previous version')]),
+      include('unloads' => 3, 'patches' => [['symbol']], 'body' => include('currency' => 'JPY'))
+    ])
+  end
+
+  context 'with evented file changes' do
+    let(:mode) { 'evented_manual' }
+
+    it 'respects the opt-out on a newly added file' do
+      extra = File.join(app.root, 'extras/discount.rb')
+      app.request
+      File.write(extra, "# incrementally: off\nclass Discount; end\n")
+      result = app.request("changes #{JSON.generate([[], [extra], []])}")
+
+      expect(result).to include('unloads' => 1, 'patches' => [], 'notifications' => [
+        include('reason' => 'opted_out', 'path' => extra, 'line' => 1)
+      ])
+    end
+  end
+end

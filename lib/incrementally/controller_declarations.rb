@@ -22,20 +22,24 @@ module Incrementally
       arguments = call.arguments.arguments.dup
       options = arguments.pop if arguments.last.is_a?(Prism::KeywordHashNode)
       layout = call.name == :layout
-      raise Unsupported if options && !options.elements.all? { |option| supported_option?(option, layout: layout) }
+      if options && !options.elements.all? { |option| supported_option?(option, layout: layout) }
+        raise Unsupported, "Unsupported options on #{call.name}"
+      end
 
       if layout
-        raise Unsupported unless arguments.one? && layout_name?(arguments.first)
+        raise Unsupported, 'The layout is computed at class load time' unless arguments.one? && layout_name?(arguments.first)
       else
-        raise Unsupported if arguments.empty? || !arguments.all?(Prism::SymbolNode)
+        unless arguments.any? && arguments.all?(Prism::SymbolNode)
+          raise Unsupported, "#{call.name} needs literal callback names to patch safely"
+        end
       end
 
       @names << call.name
     end
 
     def check_conflicts!(definitions)
-      raise Unsupported if @names.any? { |name| definitions.key?([true, name]) }
-      raise Unsupported if @names.include?(:layout) && definitions.key?([false, :_layout])
+      raise Unsupported, 'The controller overrides its own declaration' if @names.any? { |name| definitions.key?([true, name]) }
+      raise Unsupported, 'The controller overrides the generated _layout method' if @names.include?(:layout) && definitions.key?([false, :_layout])
     end
 
     private
