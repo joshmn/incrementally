@@ -7,16 +7,23 @@ module Incrementally
     def initialize(text, target: nil)
       file = ParsedFile.new(text)
       @directive = file.directive
+      @heredocs = file.heredocs
       @target = target
       @names = []
       @headers = []
       @definitions = {}
       @accessors = []
+      @constants = []
       @structure = Structure.new
       @visibility = :public
 
       parse_scope(file.statements)
-      @controller.check_conflicts!(definitions) if @controller
+      if @heredocs.any?
+        raise Unsupported.new('The heredoc extends outside a method definition', line: @heredocs.first.start_line)
+      end
+
+      @declarations.check_conflicts!(definitions) if @declarations
+      @concern.check!(definitions) if @concern
       raise Unsupported, 'An accessor and a method have the same name' if @accessors.any? { |name| definitions.key?([false, name]) }
     end
 
@@ -85,28 +92,31 @@ module Incrementally
       nested = node.body.body.first
       return parse_scope(node.body) if nested.is_a?(Prism::ModuleNode) || nested.is_a?(Prism::ClassNode)
 
+      @module_scope = node.is_a?(Prism::ModuleNode)
       node.body.body.each { |item| parse_member(item) }
     end
 
     def constant_names(node)
-      return [node.name] if node.is_a?(Prism::ConstantReadNode)
-      raise Unsupported, 'The class or module name is dynamic' unless node.is_a?(Prism::ConstantPathNode) && node.parent
+      parts = node.full_name_parts
+      raise Unsupported, 'The class or module name is absolute' if parts.first.empty?
 
-      constant_names(node.parent) + [node.name]
+      parts
+    rescue Prism::ConstantPathNode::DynamicPartsInConstantPathError
+      raise Unsupported, 'The class or module name is dynamic'
     end
 
     def parse_member(item)
       case item
       when Prism::DefNode
-        definition = Definition.new(item, visibility: @visibility)
-        raise Unsupported, "#{item.name} is defined more than once" if definitions.key?(definition.key)
-
-        definitions[definition.key] = definition
+        record_method(item, visibility: @visibility)
+      when Prism::ModuleNode
+        parse_class_methods(item)
       when Prism::CallNode
         parse_call(item)
       when Prism::ConstantWriteNode
         raise Unsupported, "#{item.name} is not a known immutable value" unless immutable?(item.value)
 
+        @constants << item.name
         structure.record(item, :constant, item.name, item.slice)
       else
         kind = item.type.to_s.delete_suffix('_node').tr('_', ' ')
@@ -116,17 +126,41 @@ module Incrementally
       raise error.at(line: item.location.start_line, detail: 'Unsupported method definition')
     end
 
+    def record_method(item, visibility:, class_methods: nil)
+      definition = Definition.new(item, visibility: visibility, class_methods: class_methods)
+      raise Unsupported, "#{item.name} is defined more than once" if definitions.key?(definition.key)
+
+      definitions[definition.key] = definition
+      @heredocs.reject! do |location|
+        item.location.start_offset <= location.start_offset && location.end_offset <= item.location.end_offset
+      end
+    end
+
+    def parse_class_methods(item)
+      raise Unsupported, 'Expected a concern with class methods' unless @concern
+
+      structure.record(item, :call, :class_methods, item.type)
+      @concern.each_method(item) do |node, visibility, kind|
+        record_method(node, visibility: visibility, class_methods: kind)
+      end
+    end
+
     def parse_call(item)
-      raise Unsupported, "#{item.name} has a block that may retain old code" if item.block
       raise Unsupported if item.receiver
 
-      if %i[private protected public].include?(item.name) && !item.arguments
+      if %i[private protected public].include?(item.name) && !item.arguments && !item.block
         @visibility = item.name
         return
       end
 
-      if %i[attr_reader attr_writer attr_accessor].include?(item.name)
-        raise Unsupported unless item.arguments && item.arguments.arguments.all?(Prism::SymbolNode)
+      if item.name == :extend && @module_scope
+        raise Unsupported, 'Multiple extensions can change method lookup' if @concern
+
+        @concern = Concern.new(target: @target, extension: item)
+      elsif item.name == :class_methods && @concern
+        return parse_class_methods(item)
+      elsif %i[attr_reader attr_writer attr_accessor].include?(item.name)
+        raise Unsupported if item.block || !item.arguments&.arguments&.all?(Prism::SymbolNode)
 
         item.arguments.arguments.each do |argument|
           name = argument.unescaped
@@ -134,8 +168,8 @@ module Incrementally
           @accessors << "#{name}=".to_sym unless item.name == :attr_reader
         end
       else
-        @controller ||= ControllerDeclarations.new(@target)
-        @controller.record(item)
+        @declarations ||= RailsDeclarations.new(@target, @constants)
+        @declarations.record(item)
       end
 
       structure.record(item, :call, item.name, @visibility, item.slice)
@@ -154,12 +188,17 @@ module Incrementally
 
     def immutable?(node, frozen: false)
       case node
-      when Prism::IntegerNode, Prism::SymbolNode
+      when Prism::IntegerNode, Prism::SymbolNode, Prism::FloatNode, Prism::RegularExpressionNode,
+           Prism::TrueNode, Prism::FalseNode, Prism::NilNode
         true
+      when Prism::RangeNode
+        node.left.is_a?(Prism::IntegerNode) && node.right.is_a?(Prism::IntegerNode)
       when Prism::StringNode
         frozen || directive == 'true'
       when Prism::CallNode
         node.name == :freeze && node.arguments.nil? && node.block.nil? && immutable?(node.receiver, frozen: true)
+      when Prism::ArrayNode
+        frozen && node.elements.all? { |element| immutable?(element) }
       when Prism::HashNode
         return false unless frozen
 

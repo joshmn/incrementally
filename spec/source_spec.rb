@@ -144,7 +144,7 @@ RSpec.describe Incrementally::Source do
     'prepend Logger', 'validates :amount, presence: true', 'before_save :calculate',
     'delegate :name, to: :buyer', 'has_many :items', 'define_method(:dynamic) { 1 }',
     'DEFAULT = Pricing.price', 'SAVED = instance_method(:total)', 'class << self; end',
-    'def total = 5', 'private :total', "def other; <<~TEXT\nhi\nTEXT\nend"
+    'def total = 5', 'private :total', "def other = <<~TEXT\nhi\nTEXT"
   ].each do |expression|
     it "rejects files containing #{expression.lines.first.strip}" do
       code = source.sub('protected', "#{expression}\n  protected")

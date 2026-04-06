@@ -5,6 +5,7 @@ module Incrementally
     attr_reader :name, :label, :path, :references
 
     def initialize(target:, path:, source:, definition:, previous:)
+      target = target.const_get(:ClassMethods, false) if definition.class_methods
       @owner = definition.owner(target)
       @name = definition.name
       @label = "#{target.name}#{@owner.equal?(target) ? '#' : '.'}#{name}"
@@ -57,13 +58,20 @@ module Incrementally
 
     def refresh_actions
       return unless @visibility == :public && defined?(AbstractController::Base)
-      return unless @owner.is_a?(Class) && @owner < AbstractController::Base
-
-      @owner.descendants.each(&:clear_action_methods!)
+      if @owner.instance_of?(Module)
+        AbstractController::Base.descendants.each do |controller|
+          controller.clear_action_methods! if controller < @owner
+        end
+      elsif @owner < AbstractController::Base
+        @owner.descendants.each(&:clear_action_methods!)
+      end
     end
 
     def build(source:, definition:)
-      prefix = source.headers.join('; ')
+      headers = source.headers.dup
+      headers << 'module ClassMethods' if definition.class_methods == :module
+      headers << 'ClassMethods.module_eval do' if definition.class_methods == :block
+      prefix = headers.join('; ')
 
       if source.directive
         @line -= 1
@@ -72,7 +80,7 @@ module Incrementally
 
       prefix = "#{prefix}; #{@visibility}" unless @visibility == :public
 
-      "#{prefix}; #{definition.code}\n#{'end;' * source.headers.size}"
+      "#{prefix}; #{definition.code}\n#{'end;' * headers.size}"
     end
 
     def defined_here?

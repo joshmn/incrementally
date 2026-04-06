@@ -4,7 +4,7 @@ module Incrementally
   class ParsedFile
     HEADER_TOKENS = %i[COMMENT IGNORED_NEWLINE NEWLINE EMBDOC_BEGIN EMBDOC_LINE EMBDOC_END].freeze
 
-    attr_reader :directive, :statements
+    attr_reader :directive, :statements, :heredocs
 
     def initialize(text)
       source = text.dup.force_encoding(Encoding::UTF_8)
@@ -18,8 +18,16 @@ module Incrementally
       raise Unsupported.new('Ruby syntax error', line: result.errors.first.location.start_line) unless result.success?
       raise Unsupported, 'The file contains an __END__ section' if result.data_loc
 
-      heredoc = tokens.find { |token, _| token.type == :HEREDOC_START }
-      raise Unsupported.new('The file contains a heredoc', line: heredoc.first.location.start_line) if heredoc
+      @heredocs = []
+      starts = []
+      tokens.each do |token, _|
+        case token.type
+        when :HEREDOC_START
+          starts << token.location
+        when :HEREDOC_END
+          @heredocs << starts.pop.join(token.location)
+        end
+      end
     end
 
     private

@@ -73,7 +73,12 @@ if ARGV.first == 'shared'
   Rails.application.reloader.to_run { watcher.execute_if_updated }
 end
 
-ActiveRecord::Base.connection.create_table(:products) { |table| table.string(:name) }
+ActiveRecord::Base.connection.create_table(:products) do |table|
+  table.string :name
+  table.integer :parent_id
+  table.integer :status, default: 0
+end
+
 Product.create!(name: 'Tea')
 
 client = Rack::MockRequest.new(Rails.application)
