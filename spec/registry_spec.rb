@@ -34,6 +34,79 @@ RSpec.describe Incrementally::Registry do
     expect([instance.amount, child.amount]).to eq([20, 20])
   end
 
+  it 'keeps Ruby string semantics when comments look like directives' do
+    file = register(name: :Quote, code: <<~CODE)
+      # TODO: revisit
+      class Quote
+        # frozen_string_literal: true
+        def amount = ['10', '10'.frozen?]
+      end
+    CODE
+    frozen = Quote.new.amount.last
+    change(file)
+    @registry.update([file])
+
+    expect(Quote.new.amount).to eq(['20', frozen])
+  end
+
+  it 'leaves a saved Method alone while an existing caller picks up the new definition' do
+    file = register(name: :Quote, code: 'class Quote; def amount = 10; end')
+    quote = Quote.new
+    saved = quote.method(:amount)
+    caller = -> { quote.amount }
+    original = caller.call
+    change(file)
+    @registry.update([file])
+
+    expect([original, caller.call, saved.call]).to eq([10, 20, 10])
+  end
+
+  it 'patches a method with a rescue clause on an existing instance' do
+    file = register(name: :Quote, code: 'class Quote; def amount; raise ArgumentError; rescue ArgumentError; 10; end; end')
+    quote = Quote.new
+    change(file)
+    @registry.update([file])
+
+    expect(quote.amount).to eq(20)
+  end
+
+  it 'patches the contents of multiple heredocs together in a module method' do
+    file = register(name: :PriceTag, code: <<~'CODE')
+      module PriceTag
+        def self.labels(currency)
+          [<<~LEFT, <<~'RIGHT']
+            €10 #{currency}
+          LEFT
+            #{currency}
+          RIGHT
+        end
+      end
+    CODE
+    change(file)
+
+    expect(@registry.update([file])).to eq([:labels])
+    expect(PriceTag.labels('EUR')).to eq(["€20 EUR\n", '#{currency}' + "\n"])
+  end
+
+  it 'includes nested heredocs when replacing an instance method' do
+    file = register(name: :Quote, code: <<~'CODE')
+      class Quote
+        def amount
+          <<~TEXT
+            Cost: #{<<~PRICE.strip}
+              10
+            PRICE
+          TEXT
+        end
+      end
+    CODE
+    quote = Quote.new
+    change(file)
+    @registry.update([file])
+
+    expect(quote.amount).to eq("Cost: 20\n")
+  end
+
   it 'preserves the lexical nesting of a qualified class name' do
     register(name: :PriceTag, code: 'module PriceTag; end')
     file = register(name: 'PriceTag::Button', code: 'class PriceTag::Button; def label = [Module.nesting, 10]; end')

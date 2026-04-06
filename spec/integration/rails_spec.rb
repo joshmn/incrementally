@@ -60,6 +60,59 @@ RSpec.describe 'Reloading a Rails application' do
     verify_patch
   end
 
+  it 'matches Rails when adding, editing and removing a heredoc in a private method' do
+    edit(label, from: "'10 USD'", to: "<<~TEXT.strip\n        10 USD\n      TEXT")
+    verify_patch('price')
+    edit(label, from: '10 USD', to: '20 EUR')
+    verify_patch('price')
+    expect(@previous['body']['text']).to eq('Item Tea 20 EUR')
+
+    edit(label, from: 'retail', to: 'trade')
+    verify_patch('kind')
+    edit(label, from: "<<~TEXT.strip\n        20 EUR\n      TEXT", to: "'30 CAD'")
+    verify_patch('price')
+  end
+
+  context 'with an Active Support concern' do
+    let(:formatting) { 'extras/currency_formatting.rb' }
+
+    let(:apps) do
+      %w[rails incremental].map do |mode|
+        Application.new(mode: mode) do |root|
+          File.write(File.join(root, currency), "class Currency\n  include CurrencyFormatting\nend\n")
+          File.write(File.join(root, formatting), <<~RUBY)
+            module CurrencyFormatting
+              extend ActiveSupport::Concern
+
+              class_methods do
+                def code = 'USD'
+              end
+
+              def symbol = self.class.code
+            end
+          RUBY
+        end
+      end
+    end
+
+    it 'updates the existing host until the concern needs to run setup again' do
+      edit(formatting, from: 'USD', to: 'CAD')
+      verify_patch('code')
+      expect(@previous['body']['currency']).to eq('CAD')
+      expect(@previous['notifications'].first.fetch('changes').values.flatten).to eq(['CurrencyFormatting::ClassMethods#code'])
+
+      edit(formatting, from: 'def symbol = self.class.code', to: "def symbol = pretty\n  private\n  def pretty = self.class.code.downcase")
+      verify_patch('symbol', 'pretty')
+      expect(@previous['body']['currency']).to eq('cad')
+
+      edit(formatting, from: 'def symbol = pretty', to: 'included { alias_method :symbol, :pretty; public :symbol }')
+      verify_reload
+      edit(formatting, from: 'downcase', to: 'upcase')
+      verify_reload
+      expect(@previous['body']['currency']).to eq('CAD')
+    end
+  end
+
   context 'when a class method caches its result' do
     let(:apps) do
       %w[rails incremental].map do |mode|
@@ -113,13 +166,20 @@ RSpec.describe 'Reloading a Rails application' do
         Application.new(mode: mode) do |root|
           directory = File.join(root, 'app/controllers')
           File.write(File.join(directory, 'parent_controller.rb'), "class ParentController < ActionController::API\nend\n")
+          File.write(File.join(directory, 'extra_actions.rb'), "module ExtraActions\n  extend ActiveSupport::Concern\nend\n")
           child = File.join(directory, 'labels_controller.rb')
-          File.write(child, File.read(child).sub('ActionController::API', 'ParentController'))
+          File.write(child, File.read(child).sub('ActionController::API', "ParentController\n  include ExtraActions"))
           routes = File.join(root, 'config/routes.rb')
           extra = "  get '/extra', to: 'labels#extra'"
           File.write(routes, File.read(routes).sub("  get '/label'", "#{extra}\n  get '/label'"))
         end
       end
+    end
+
+    it 'makes a new action in a concern available on an existing controller' do
+      action = "  def extra\n    render json: { code: 'CAD' }\n  end\nend"
+      edit('app/controllers/extra_actions.rb', from: "\nend", to: "\n#{action}")
+      expect(compare('/extra')).to include('body' => { 'code' => 'CAD' }, 'patches' => [['extra']], 'unloads' => 0)
     end
 
     it 'makes an action added to the parent available on the child without unloading it' do
