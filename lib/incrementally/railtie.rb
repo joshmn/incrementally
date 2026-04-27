@@ -9,6 +9,15 @@ module Incrementally
     config.incrementally.latency = nil
     config.incrementally.debounce = nil
 
+    rake_tasks do
+      desc 'Compare Rails and Incrementally after editing a temporary Ruby class in development'
+      task 'incrementally:benchmark', [:samples] do |_, args|
+        require 'incrementally/reload_benchmark'
+
+        ReloadBenchmark.run(args.fetch(:samples, '69'))
+      end
+    end
+
     initializer 'incrementally.record', before: :setup_main_autoloader do |app|
       settings = app.config.incrementally
 
