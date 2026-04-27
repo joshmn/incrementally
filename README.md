@@ -15,3 +15,7 @@ The development log shows which methods changed. Set `config.incrementally.log =
 If you use `ActiveSupport::EventedFileUpdateChecker`, you can set `config.incrementally.latency` and `config.incrementally.debounce` in seconds.
 
 Put `# incrementally: off` at the top of a file to have Rails reload the app whenever you change it.
+
+## Benchmarks
+
+Run `bin/rails incrementally:benchmark` in your app. It makes 69 edits by default. In a hurry? Try `bin/rails 'incrementally:benchmark[10]'`.
