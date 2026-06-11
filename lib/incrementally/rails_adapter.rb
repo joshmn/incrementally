@@ -37,14 +37,33 @@ module Incrementally
       watcher = build_watcher(files, directories)
       integrations = @app.config.incrementally.integrations.filter_map { |integration| integration.attach(@app) }
       reloader = CodeReloader.new(watcher: watcher, registry: @registry, integrations: integrations, &callback)
+      patch_reloader = build_patch_reloader
       @app.reloader.check = ReloadCheck.new(reloaders: @app.reloaders, code_reloader: reloader) do
-        @app.reloader.prepare!
+        patch_reloader.prepare!
       end
 
       reloader
     end
 
     private
+
+    def build_patch_reloader
+      files = @app.config.incrementally.prepare_on_reload_only
+      return @app.reloader if files.empty?
+
+      paths = files.map { |file| File.expand_path(file, @app.root) }
+      reloader = Class.new(@app.reloader)
+
+      @app.reloader._prepare_callbacks.each do |callback|
+        block = callback.filter
+        next unless block.is_a?(Proc) && block.source_location
+        next unless paths.include?(File.expand_path(block.source_location.first))
+
+        reloader.skip_callback(:prepare, callback.kind, block)
+      end
+
+      reloader
+    end
 
     def from_finisher?(callback)
       callback.is_a?(Proc) && callback.source_location&.first == @finisher

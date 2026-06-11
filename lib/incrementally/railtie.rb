@@ -5,6 +5,7 @@ module Incrementally
     config.incrementally = ActiveSupport::OrderedOptions.new
     config.incrementally.paths = ['.']
     config.incrementally.integrations = []
+    config.incrementally.prepare_on_reload_only = []
     config.incrementally.log = true
     config.incrementally.latency = nil
     config.incrementally.debounce = nil

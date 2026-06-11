@@ -70,6 +70,53 @@ RSpec.describe 'Rails prepare callbacks' do
     expect(app.request).to include('prepares' => 1, 'unloads' => 1, 'patches' => [])
   end
 
+  context 'with a registry that can only be populated once per class load' do
+    let(:registry) do
+      <<~RUBY
+        Rails.application.config.incrementally.prepare_on_reload_only = ['config/initializers/registry.rb']
+        Rails.application.config.x.registrations = 0
+
+        Rails.application.config.to_prepare do
+          Currency.const_set(:SYMBOLS, []) unless Currency.const_defined?(:SYMBOLS, false)
+          Currency::SYMBOLS << :dollar
+          Currency::SYMBOLS.freeze
+        end
+
+        Rails.application.config.to_prepare do
+          Rails.application.config.x.registrations += 1
+        end
+      RUBY
+    end
+
+    it 'keeps the registry while running callbacks from other files and callbacks added after boot' do
+      app.request
+      app.edit(currency, from: '$', to: 'CAD')
+
+      expect(app.request).to include(
+        'unloads' => 0, 'prepares' => 1, 'patches' => [['symbol']],
+        'body' => include('registrations' => 1, 'symbols' => ['dollar'], 'price' => ['retail', 'CAD', true])
+      )
+    end
+
+    it 'rebuilds the registry on a full reload and keeps it on the next patch' do
+      app.request
+      app.edit(currency, from: 'class Currency', to: 'class Currency < Object')
+      reloaded = app.request
+      app.edit(currency, from: '$', to: 'USD')
+
+      expect([reloaded, app.request]).to match([
+        include('unloads' => 1, 'patches' => [], 'body' => include('registrations' => 2, 'symbols' => ['dollar'])),
+        include('unloads' => 1, 'patches' => [['symbol']], 'body' => include('registrations' => 2, 'currency' => 'USD'))
+      ])
+    end
+
+    it 'still reports exceptions from other callbacks' do
+      app.request
+      app.edit(currency, from: '$', to: 'broken')
+      expect(app.request).to include('error' => 'RuntimeError', 'message' => 'invalid price', 'unloads' => 0)
+    end
+  end
+
   context 'with filesystem events' do
     let(:mode) { 'evented_manual' }
 
