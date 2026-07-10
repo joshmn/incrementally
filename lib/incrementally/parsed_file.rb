@@ -15,7 +15,12 @@ module Incrementally
       @statements = program.statements
 
       check_header(result, tokens)
-      raise Unsupported.new('Ruby syntax error', line: result.errors.first.location.start_line) unless result.success?
+      unless result.success?
+        incomplete = result.respond_to?(:continuable?) && result.continuable?
+        detail = incomplete ? 'Incomplete Ruby source' : 'Ruby syntax error'
+        raise Unsupported.new(detail, line: result.errors.first.location.start_line)
+      end
+
       raise Unsupported, 'The file contains an __END__ section' if result.data_loc
 
       @heredocs = []

@@ -22,8 +22,7 @@ module Incrementally
         raise Unsupported.new('The heredoc extends outside a method definition', line: @heredocs.first.start_line)
       end
 
-      @declarations.check_conflicts!(definitions) if @declarations
-      @concern.check!(definitions) if @concern
+      @declarations.check!(definitions) if @declarations
       raise Unsupported, 'An accessor and a method have the same name' if @accessors.any? { |name| definitions.key?([false, name]) }
     end
 
@@ -49,6 +48,7 @@ module Incrementally
       if changes.any?
         check_class_state!
         previous.check_class_state!(previous: true)
+        Patchables.check_overrides!(@target, definitions)
       end
 
       changes
@@ -92,7 +92,6 @@ module Incrementally
       nested = node.body.body.first
       return parse_scope(node.body) if nested.is_a?(Prism::ModuleNode) || nested.is_a?(Prism::ClassNode)
 
-      @module_scope = node.is_a?(Prism::ModuleNode)
       node.body.body.each { |item| parse_member(item) }
     end
 
@@ -110,7 +109,7 @@ module Incrementally
       when Prism::DefNode
         record_method(item, visibility: @visibility)
       when Prism::ModuleNode
-        parse_class_methods(item)
+        parse_declaration(item)
       when Prism::CallNode
         parse_call(item)
       when Prism::ConstantWriteNode
@@ -136,13 +135,12 @@ module Incrementally
       end
     end
 
-    def parse_class_methods(item)
-      raise Unsupported, 'Expected a concern with class methods' unless @concern
-
-      structure.record(item, :call, :class_methods, item.type)
-      @concern.each_method(item) do |node, visibility, kind|
+    def parse_declaration(item)
+      @declarations ||= Patchables::Declarations.new(@target, @constants)
+      name, signature = @declarations.record(item) do |node, visibility, kind|
         record_method(node, visibility: visibility, class_methods: kind)
       end
+      structure.record(item, :call, name, @visibility, signature)
     end
 
     def parse_call(item)
@@ -153,13 +151,7 @@ module Incrementally
         return
       end
 
-      if item.name == :extend && @module_scope
-        raise Unsupported, 'Multiple extensions can change method lookup' if @concern
-
-        @concern = Concern.new(target: @target, extension: item)
-      elsif item.name == :class_methods && @concern
-        return parse_class_methods(item)
-      elsif %i[attr_reader attr_writer attr_accessor].include?(item.name)
+      if %i[attr_reader attr_writer attr_accessor].include?(item.name)
         raise Unsupported if item.block || !item.arguments&.arguments&.all?(Prism::SymbolNode)
 
         item.arguments.arguments.each do |argument|
@@ -167,12 +159,11 @@ module Incrementally
           @accessors << name.to_sym unless item.name == :attr_writer
           @accessors << "#{name}=".to_sym unless item.name == :attr_reader
         end
-      else
-        @declarations ||= RailsDeclarations.new(@target, @constants)
-        @declarations.record(item)
-      end
 
-      structure.record(item, :call, item.name, @visibility, item.slice)
+        structure.record(item, :call, item.name, @visibility, item.slice)
+      else
+        parse_declaration(item)
+      end
     rescue Unsupported => error
       detail = case item.name
       when :include, :extend, :prepend

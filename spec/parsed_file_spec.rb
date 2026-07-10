@@ -43,4 +43,9 @@ RSpec.describe Incrementally::ParsedFile do
   it 'does not print source values for syntax errors' do
     expect { parse("class Example\n  def secret = 'sensitive' ]\nend") }.to raise_error(Incrementally::Unsupported, 'Ruby syntax error')
   end
+
+  it 'identifies incomplete input when Prism supports it without exposing the source' do
+    message = Prism::Result.method_defined?(:continuable?) ? 'Incomplete Ruby source' : 'Ruby syntax error'
+    expect { parse("class Example\n  def secret = 'sensitive") }.to raise_error(Incrementally::Unsupported, message)
+  end
 end

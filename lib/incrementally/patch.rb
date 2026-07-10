@@ -23,25 +23,27 @@ module Incrementally
         raise Unsupported, "#{label} has a different owner" unless @original.owner.equal?(@owner)
         raise Unsupported, "#{label} has an alias that would keep the old method" if aliased?
         raise Unsupported, "#{label} was redefined elsewhere" unless @original.source_location == [path, previous.line]
+        raise Unsupported, "#{label} has a different signature in memory" unless @original.parameters == previous.signature
 
         @visibility = visibility
       else
         raise Unsupported, "#{label} already exists" if defined_here?
 
         @visibility = definition.visibility
+        Patchables.check_addition!(@owner, name, @visibility)
       end
 
       raise Unsupported, "#{label} is a nonpublic class method" if !@owner.equal?(target) && @visibility != :public
 
       @code = build(source: source, definition: definition)
-      raise Unsupported, "Could not compile #{label} in isolation" unless Prism.parse(@code).success?
+      raise Unsupported, "Could not parse #{label} in isolation" unless Prism.parse_success?(@code)
     rescue Unsupported => error
       raise error.at(path: path, line: definition.line)
     end
 
     def apply
       Kernel.eval(@code, TOPLEVEL_BINDING.dup, @path, @line)
-      refresh_actions unless @original
+      Patchables.refresh(@owner) if !@original && @visibility == :public
     end
 
     def restore
@@ -50,22 +52,11 @@ module Incrementally
         @owner.send(@visibility, name)
       elsif defined_here?
         @owner.send(:remove_method, name)
-        refresh_actions
+        Patchables.refresh(@owner) if @visibility == :public
       end
     end
 
     private
-
-    def refresh_actions
-      return unless @visibility == :public && defined?(AbstractController::Base)
-      if @owner.instance_of?(Module)
-        AbstractController::Base.descendants.each do |controller|
-          controller.clear_action_methods! if controller < @owner
-        end
-      elsif @owner < AbstractController::Base
-        @owner.descendants.each(&:clear_action_methods!)
-      end
-    end
 
     def build(source:, definition:)
       headers = source.headers.dup

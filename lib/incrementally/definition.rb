@@ -2,7 +2,7 @@
 
 module Incrementally
   class Definition
-    attr_reader :name, :line, :code, :visibility, :references, :class_methods
+    attr_reader :name, :line, :code, :visibility, :references, :class_methods, :host_calls
 
     def initialize(node, visibility:, class_methods: nil)
       raise Unsupported if node.receiver && !node.receiver.is_a?(Prism::SelfNode)
@@ -11,13 +11,17 @@ module Incrementally
       @singleton = !node.receiver.nil?
       @class_methods = class_methods
       @name = node.name
+      @parameters = node.parameters
       @visibility = @singleton ? :public : visibility
       @line = node.location.start_line
       @code = node.slice
       @references = []
+      @host_calls = {} if class_methods
       @class_state_access = node.breadth_first_search do |child|
         if child.is_a?(Prism::ConstantReadNode) || child.is_a?(Prism::ConstantPathNode)
           @references << child.slice.delete_prefix('::')
+        elsif class_methods && (child in Prism::CallNode[receiver: nil | Prism::SelfNode])
+          @host_calls[child.name] ||= child.location.start_line
         end
 
         class_state_access?(child)
@@ -28,27 +32,19 @@ module Incrementally
       [class_methods ? :class_methods : @singleton, name]
     end
 
+    def signature
+      @parameters ? @parameters.signature : []
+    end
+
     def owner(target)
       @singleton ? target.singleton_class : target
     end
 
     def ordinary_hook?(target)
-      if @singleton
-        hook = target.method(:singleton_method_added)
+      hook = target.method(@singleton ? :singleton_method_added : :method_added)
+      return true if hook.owner == (@singleton ? BasicObject : Module)
 
-        return true if hook.owner == BasicObject
-        return false unless defined?(ActiveRecord::Base) && target.is_a?(Class) && target < ActiveRecord::Base
-        return false if Kernel.respond_to?(name)
-
-        hook.owner == ActiveRecord::Scoping::Named::ClassMethods && hook.super_method.owner == BasicObject
-      else
-        hook = target.method(:method_added)
-
-        return true if hook.owner == Module
-        return false unless defined?(AbstractController::Base) && target.is_a?(Class) && target < AbstractController::Base
-
-        hook.owner == AbstractController::Base.singleton_class && hook.super_method.owner == Module
-      end
+      Patchables.ordinary_hook?(target, hook, name)
     end
 
     def same_as?(other)
