@@ -7,7 +7,7 @@ RSpec.describe Incrementally::Registry do
       @registry = described_class.new(roots: [root])
       example.run
     ensure
-      %i[Quote PriceTag].each do |name|
+      %i[Quote PriceTag Receipt].each do |name|
         Object.send(:remove_const, name) if Object.const_defined?(name, false)
       end
     end
@@ -143,6 +143,70 @@ RSpec.describe Incrementally::Registry do
     expect(Quote.method(:fee).parameters).to eq([[:key, :tax]])
   end
 
+  it 'preserves singleton nesting, visibility, super and distinct instance methods on repeated saves' do
+    register(name: :PriceTag, code: 'class PriceTag; def self.tax = 1; end')
+    file = register(name: :Quote, code: <<~CODE)
+      class Quote < PriceTag
+        def tax = 2
+        class << self
+          def tax = [super + fee, Module.nesting, __LINE__]
+          private
+          def fee = 10
+        end
+      end
+    CODE
+    change(file)
+    expect(@registry.update([file])).to eq([:fee])
+    change(file, from: 'super + fee', to: 'super + fee + 3')
+    expect(@registry.update([file])).to eq([:tax])
+    expect(Quote.tax).to eq([24, [Quote.singleton_class, Quote], 4])
+    expect(Quote).not_to respond_to(:fee)
+    expect(Quote.new.tax).to eq(2)
+  end
+
+  it 'leaves tables of cached singleton state to Rails' do
+    file = register(name: :Quote, code: 'class Quote; class << self; def amount = @amount ||= 10; end; end')
+    change(file)
+    expect { @registry.update([file]) }.to raise_error(Incrementally::ClassState)
+  end
+
+  it 'handles a single batch that edits both the mixin and its host without including it again' do
+    mod = register(name: :PriceTag, code: 'module PriceTag; def amount = 10; end')
+    host = register(name: :Quote, code: 'class Quote; include PriceTag; def total = amount + 10; end')
+    instance = Quote.new
+    change(mod)
+    change(host)
+    expect(@registry.update([mod, host])).to eq(%i[amount total])
+    expect(instance.total).to eq(40)
+    expect(Quote.ancestors.count(PriceTag)).to eq(1)
+  end
+
+  it 'refuses to guess what a mixin did when its source was not recorded' do
+    Object.const_set(:PriceTag, Module.new)
+    file = register(name: :Quote, code: 'class Quote; include PriceTag; def total = 10; end')
+    change(file)
+    expect { @registry.update([file]) }.to raise_error(Incrementally::Unsupported, /No loaded source/)
+  end
+
+  it 'rejects a different signature even when the file and line still match' do
+    file = register(name: :Quote, code: 'class Quote; def fee(amount:) = 10; end')
+    Quote.class_eval('def fee(amount) = 15', file, 1)
+    change(file)
+
+    expect { @registry.update([file]) }.to raise_error(Incrementally::Unsupported, /signature/)
+    expect(Quote.new.fee(1)).to eq(15)
+  end
+
+  it 'checks the previous signature across successive edits and forwarding' do
+    file = register(name: :Quote, code: 'class Quote; def fee(...) = 10; end')
+    change(file, from: 'fee(...) = 10', to: 'fee(amount, tax: 2, **options, &block) = amount + tax')
+    @registry.update([file])
+    change(file, from: 'amount + tax', to: 'amount - tax')
+    @registry.update([file])
+
+    expect(Quote.new.fee(10)).to eq(8)
+  end
+
   it 'adds protected and private methods to existing instances' do
     file = register(name: :Quote, code: 'class Quote; end')
     quote = Quote.new
@@ -178,6 +242,14 @@ RSpec.describe Incrementally::Registry do
     expect { @registry.update([file]) }.to raise_error(Incrementally::Unsupported)
   end
 
+  it 'rejects a new definition hook before applying other changes in the batch' do
+    file = register(name: :Quote, code: 'class Quote; class << self; def amount = 10; end; end')
+    change(file, to: '20; def method_added(name) = raise')
+    expect { @registry.update([file]) }.to raise_error(Incrementally::Unsupported, /method_added/)
+    expect(Quote.amount).to eq(10)
+    expect(Quote.method(:method_added).owner).to eq(Module)
+  end
+
   it 'preflights all files before changing any live method' do
     first = register(name: :Quote, code: 'class Quote; def amount = 10; end')
     second = register(name: :PriceTag, code: 'class PriceTag; def price = 10; end')
@@ -185,6 +257,104 @@ RSpec.describe Incrementally::Registry do
     change(second, from: 'price', to: 'total')
     expect { @registry.update([first, second]) }.to raise_error(Incrementally::Unsupported)
     expect(Quote.new.amount).to eq(10)
+  end
+
+  [
+    'class PriceTag; PRICE = Quote.amount; end',
+    'class PriceTag; PRICE = Quote.method(:amount); end',
+    'class PriceTag; def self.table_name = Quote.amount; end',
+    'class PriceTag; class << self; attr_accessor :table_name; end; self.table_name = Quote.amount; end',
+    'class PriceTag; @price = Quote.amount; end',
+    'class PriceTag; @@price = Quote.amount; end',
+    'class PriceTag; PRICE = Quote.public_send(:amount); end',
+    'class PriceTag; def self.price = @price ||= Quote.amount; end',
+    'class PriceTag; def self.price = 1; end; PriceTag::PRICE = Quote.amount'
+  ].each do |consumer|
+    it "detects a retained result in #{consumer}" do
+      file = register(name: :Quote, code: 'class Quote; def self.amount = 10; end')
+      saved = register(name: :PriceTag, code: consumer)
+      change(file)
+      expect { @registry.update([file]) }.to raise_error(Incrementally::Unsupported) do |error|
+        expect(error.path).to eq(saved)
+        expect(error.line).to eq(1)
+        expect(error.detail).to include('amount')
+      end
+      expect(Quote.amount).to eq(10)
+    end
+  end
+
+  ['alias cost amount', 'alias_method :cost, :amount'].each do |declaration|
+    it "detects #{declaration} on the host" do
+      file = register(name: :Quote, code: 'module Quote; def amount = 10; end')
+      register(name: :PriceTag, code: "class PriceTag; include Quote; #{declaration}; end")
+      change(file)
+
+      expect { @registry.update([file]) }.to raise_error(Incrementally::Unsupported, /amount/)
+      expect(PriceTag.new.cost).to eq(10)
+    end
+  end
+
+  it 'checks a constant calculated by a class method supplied by a concern' do
+    file = register(name: :Quote, code: 'module Quote; extend ActiveSupport::Concern; class_methods do; def fee = 10; end; end')
+    register(name: :PriceTag, code: 'class PriceTag; include Quote; FEE = fee; end')
+    change(file)
+    expect { @registry.update([file]) }.to raise_error(Incrementally::Unsupported, /fee/)
+  end
+
+  it 'follows helpers of a cached method and handles cycles in the source' do
+    file = register(name: :Quote, code: 'class Quote; def self.fee = helper; def self.helper = false ? fee : 10; end')
+    register(name: :PriceTag, code: 'class PriceTag; FEE = Quote.fee; end')
+    change(file)
+    expect { @registry.update([file]) }.to raise_error(Incrementally::Unsupported, /helper/)
+  end
+
+  it 'recognizes an explicit call through a host of an included module' do
+    file = register(name: :Quote, code: 'module Quote; def amount = 10; end')
+    register(name: :PriceTag, code: 'class PriceTag; include Quote; FEE = PriceTag.new.amount; end')
+    change(file)
+    expect { @registry.update([file]) }.to raise_error(Incrementally::Unsupported, /amount/)
+  end
+
+  it 'keeps checks for the same method name on different owners separate' do
+    first = register(name: :Quote, code: 'class Quote; def self.amount = 10; end')
+    second = register(name: :PriceTag, code: 'class PriceTag; def self.amount = 10; end')
+    saved = register(name: :Receipt, code: 'class Receipt; PRICE = PriceTag.amount; end')
+    change(first)
+    change(second)
+    expect(@registry.update([first])).to eq([:amount])
+    expect { @registry.update([second]) }.to raise_error(Incrementally::Unsupported) do |error|
+      expect(error.path).to eq(saved)
+    end
+  end
+
+  it 'does not invoke application comparisons or custom names while checking other classes' do
+    file = register(name: :Quote, code: 'class Quote; def self.amount = 10; end')
+    register(name: :PriceTag, code: 'class PriceTag; VALUE = 1; def self.name = raise; def self.<=(other) = raise; end')
+    change(file)
+    expect(@registry.update([file])).to eq([:amount])
+  end
+
+  it 'ignores a matching method name on a different receiver and ordinary live calls' do
+    file = register(name: :Quote, code: 'class Quote; def self.amount = 10; end')
+    register(name: :PriceTag, code: 'class PriceTag; def self.amount = 1; PRICE = amount; def cost = Quote.amount; end')
+    change(file)
+    expect(@registry.update([file])).to eq([:amount])
+    expect(PriceTag.new.cost).to eq(20)
+  end
+
+  it 'forgets stale consumers on a full reload and notices consumers loaded later' do
+    file = register(name: :Quote, code: 'class Quote; def self.amount = 10; end')
+    change(file)
+    @registry.update([file])
+    register(name: :PriceTag, code: 'class PriceTag; PRICE = Quote.amount; end')
+    change(file, from: '20', to: '30')
+    expect { @registry.update([file]) }.to raise_error(Incrementally::Unsupported)
+    @registry.clear
+    Object.send(:remove_const, :PriceTag)
+    Object.send(:remove_const, :Quote)
+    file = register(name: :Quote, code: 'class Quote; def self.amount = 10; end')
+    change(file)
+    expect(@registry.update([file])).to eq([:amount])
   end
 
   it 'rolls back prior patches if another definition fails while applying' do

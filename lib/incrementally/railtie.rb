@@ -28,7 +28,7 @@ module Incrementally
       next unless RailsAdapter.supported?(app.config.file_watcher)
 
       roots = settings.paths.map { |dir| app.root.join(dir) }
-      registry = Registry.new(roots: roots, loader: app.autoloaders.main)
+      registry = Registry.new(roots: roots, loader: app.autoloaders.main, app_root: app.root)
 
       app.autoloaders.main.on_load do |_name, value, path|
         registry.record(target: value, path: path)

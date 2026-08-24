@@ -58,4 +58,80 @@ RSpec.describe 'Explaining a full reload' do
       ])
     end
   end
+
+  context 'when another file keeps a reference to the method' do
+    let(:app) do
+      Application.new(mode: 'incremental') do |root|
+        File.write(File.join(root, currency), <<~CODE)
+          # incrementally: off
+          class Currency
+            def self.symbol = 'USD'
+          end
+        CODE
+
+        File.write(File.join(root, controller), <<~CODE)
+          class LabelsController < ActionController::API
+            SAVED = Currency.method(:symbol)
+
+            def show
+              render json: [Currency.symbol, SAVED.call]
+            end
+          end
+        CODE
+      end
+    end
+
+    it 'reloads the consumer when the marked definition changes' do
+      initial = app.request
+      app.edit(currency, from: 'USD', to: 'EURO')
+
+      expect([initial, app.request, app.request]).to match([
+        include('body' => %w[USD USD]),
+        include('body' => %w[EURO EURO], 'unloads' => 1, 'patches' => [],
+                'notifications' => [include('reason' => 'opted_out', 'line' => 1)]),
+        include('body' => %w[EURO EURO], 'unloads' => 1, 'notifications' => [])
+      ])
+    end
+  end
+
+  context 'when a module saves the original method' do
+    let(:app) do
+      Application.new(mode: 'incremental') do |root|
+        File.write(File.join(root, 'extras/published_price.rb'), <<~CODE)
+          module PublishedPrice
+            def published_price
+              @price ||= instance_method(:price)
+              @price.bind_call(new)
+            end
+          end
+        CODE
+
+        File.write(File.join(root, controller), <<~CODE)
+          class LabelsController < ActionController::API
+            extend PublishedPrice
+
+            def show
+              render json: [price, self.class.published_price]
+            end
+
+            private
+
+            def price = 10
+          end
+        CODE
+      end
+    end
+
+    it 'rebuilds both prices on the first request and explains why' do
+      initial = app.request
+      app.edit(controller, from: '10', to: '250')
+
+      expect([initial, app.request, app.request]).to match([
+        include('body' => [10, 10]),
+        include('body' => [250, 250], 'unloads' => 1, 'patches' => [],
+                'logs' => [include("#{controller}:2", 'extend')]),
+        include('body' => [250, 250], 'unloads' => 1, 'notifications' => [])
+      ])
+    end
+  end
 end

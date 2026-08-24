@@ -2,10 +2,15 @@
 
 module Incrementally
   class Patch
-    attr_reader :name, :label, :path, :references
+    INHERITS = Module.instance_method(:<=)
+    SINGLETON = Kernel.instance_method(:singleton_class)
+    HOOKS = %i[method_added singleton_method_added inherited included prepended extended
+               append_features prepend_features extend_object].freeze
+
+    attr_reader :owner, :name, :label, :path, :references
 
     def initialize(target:, path:, source:, definition:, previous:)
-      target = target.const_get(:ClassMethods, false) if definition.class_methods
+      target = target.const_get(:ClassMethods, false) if definition.concern_method?
       @owner = definition.owner(target)
       @name = definition.name
       @label = "#{target.name}#{@owner.equal?(target) ? '#' : '.'}#{name}"
@@ -14,6 +19,9 @@ module Incrementally
       @references = definition.references - (previous ? previous.references : [])
 
       raise Unsupported, "#{target.name} is frozen" if @owner.frozen?
+      if @owner.singleton_class? && HOOKS.include?(name)
+        raise Unsupported, "#{label} can run when another class or method is defined"
+      end
       raise Unsupported, "#{label} has a custom method definition hook" unless definition.ordinary_hook?(target)
 
       if previous
@@ -33,12 +41,21 @@ module Incrementally
         Patchables.check_addition!(@owner, name, @visibility)
       end
 
-      raise Unsupported, "#{label} is a nonpublic class method" if !@owner.equal?(target) && @visibility != :public
+      if !@owner.equal?(target) && @visibility != :public && definition.context != :singleton_class
+        raise Unsupported, "#{label} is a nonpublic class method"
+      end
 
       @code = build(source: source, definition: definition)
       raise Unsupported, "Could not parse #{label} in isolation" unless Prism.parse_success?(@code)
     rescue Unsupported => error
       raise error.at(path: path, line: definition.line)
+    end
+
+    def applies_to?(host)
+      return true if INHERITS.bind_call(host, @owner)
+      return false if @owner.is_a?(Class) && !@owner.singleton_class?
+
+      INHERITS.bind_call(SINGLETON.bind_call(host), @owner)
     end
 
     def apply
@@ -60,8 +77,9 @@ module Incrementally
 
     def build(source:, definition:)
       headers = source.headers.dup
-      headers << 'module ClassMethods' if definition.class_methods == :module
-      headers << 'ClassMethods.module_eval do' if definition.class_methods == :block
+      headers << 'module ClassMethods' if definition.context == :module
+      headers << 'ClassMethods.module_eval do' if definition.context == :block
+      headers << 'class << self' if definition.context == :singleton_class
       prefix = headers.join('; ')
 
       if source.directive

@@ -6,7 +6,7 @@ module Incrementally
       HOOKS = %i[included prepended append_features prepend_features class_methods extended extend_object].freeze
 
       def self.handles?(target, node)
-        target.instance_of?(Module) && (node.is_a?(Prism::ModuleNode) || %i[extend class_methods].include?(node.name))
+        target.instance_of?(Module) && (node.is_a?(Prism::ModuleNode) || %i[extend class_methods included].include?(node.name))
       end
 
       def record(node, &block)
@@ -18,9 +18,16 @@ module Incrementally
           return [node.name, node.slice]
         end
 
-        raise Unsupported, 'Expected a concern with class methods' unless @extended
+        raise Unsupported, 'Expected a loaded concern' unless @extended
 
-        each_method(node, &block)
+        if node.is_a?(Prism::CallNode) && node.name == :included
+          check_included!(node)
+          return [:included, node.slice]
+        end
+
+        kind, statements = class_methods_body(node)
+        check_owner!
+        each_method(statements, kind, &block)
         [:class_methods, node.type]
       end
 
@@ -30,7 +37,7 @@ module Incrementally
         end
 
         definitions.each_value do |definition|
-          next unless definition.class_methods
+          next unless definition.concern_method?
 
           definition.host_calls.each do |name, line|
             next if definitions.key?([:class_methods, name])
@@ -57,19 +64,25 @@ module Incrementally
         raise Unsupported, 'The extended module name is dynamic'
       end
 
-      def each_method(node)
-        kind, statements = class_methods_body(node)
-        check_owner!
-        visibility = :public
+      def check_included!(node)
+        unless @loaded && @target.method(:included).owner == ActiveSupport::Concern &&
+            (node in Prism::CallNode[arguments: nil, block: Prism::BlockNode[parameters: nil, body: Prism::StatementsNode => body]])
+          raise Unsupported, 'Cannot verify the included block'
+        end
 
-        statements.body.each do |item|
-          case item
-          in Prism::DefNode[receiver: nil]
-            yield item, visibility, kind
-          in Prism::CallNode[receiver: nil, arguments: nil, block: nil, name: :private | :protected | :public]
-            visibility = item.name
-          else
-            raise Unsupported.new('Expected an ordinary method in ClassMethods', line: item.location.start_line)
+        hosts = @loaded.each_value.map(&:target).select { |host| host.is_a?(Class) && host < @target }
+        raise Unsupported, 'No loaded class includes this concern' if hosts.empty?
+
+        body.body.each do |call|
+          unless call.is_a?(Prism::CallNode) && !call.receiver && !call.block &&
+              (Controller::ACTION_CALLBACKS.include?(call.name) || %i[validate before_save after_save before_create after_create after_commit].include?(call.name)) &&
+              call.arguments&.arguments&.all?(Prism::SymbolNode)
+            raise Unsupported.new('Expected a callback with literal method names', line: call.location.start_line)
+          end
+
+          hosts.each do |host|
+            rule = Controller::ACTION_CALLBACKS.include?(call.name) ? Controller : Model
+            rule.new(host, []).record(call)
           end
         end
       end

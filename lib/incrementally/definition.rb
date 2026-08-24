@@ -2,25 +2,26 @@
 
 module Incrementally
   class Definition
-    attr_reader :name, :line, :code, :visibility, :references, :class_methods, :host_calls
+    attr_reader :name, :line, :code, :visibility, :references, :context, :host_calls
 
-    def initialize(node, visibility:, class_methods: nil)
+    def initialize(node, visibility:, context: nil)
       raise Unsupported if node.receiver && !node.receiver.is_a?(Prism::SelfNode)
       raise Unsupported unless node.body.nil? || node.body.is_a?(Prism::StatementsNode) || node.body.is_a?(Prism::BeginNode)
 
-      @singleton = !node.receiver.nil?
-      @class_methods = class_methods
+      @singleton = !node.receiver.nil? || context == :singleton_class
+      @context = context
       @name = node.name
       @parameters = node.parameters
-      @visibility = @singleton ? :public : visibility
+      @visibility = node.receiver ? :public : visibility
       @line = node.location.start_line
       @code = node.slice
       @references = []
-      @host_calls = {} if class_methods
+      @host_calls = {} if concern_method?
       @class_state_access = node.breadth_first_search do |child|
         if child.is_a?(Prism::ConstantReadNode) || child.is_a?(Prism::ConstantPathNode)
           @references << child.slice.delete_prefix('::')
-        elsif class_methods && (child in Prism::CallNode[receiver: nil | Prism::SelfNode])
+        elsif child.is_a?(Prism::CallNode) && (!child.receiver || child.receiver.is_a?(Prism::SelfNode))
+          @host_calls ||= {}
           @host_calls[child.name] ||= child.location.start_line
         end
 
@@ -29,7 +30,11 @@ module Incrementally
     end
 
     def key
-      [class_methods ? :class_methods : @singleton, name]
+      [concern_method? ? :class_methods : @singleton, name]
+    end
+
+    def concern_method?
+      context == :module || context == :block
     end
 
     def signature
@@ -48,7 +53,7 @@ module Incrementally
     end
 
     def same_as?(other)
-      other && code == other.code && line == other.line && class_methods == other.class_methods
+      other && code == other.code && line == other.line && context == other.context
     end
 
     def state_line
@@ -66,7 +71,7 @@ module Incrementally
         return node.name.start_with?('instance_variable_', 'class_variable_')
       end
 
-      node.type.start_with?('class_variable_') || ((@singleton || class_methods) && node.type.start_with?('instance_variable_'))
+      node.type.start_with?('class_variable_') || ((@singleton || context) && node.type.start_with?('instance_variable_'))
     end
   end
 end

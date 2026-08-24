@@ -7,9 +7,10 @@ module Incrementally
         node.is_a?(Prism::CallNode) && !!declaration_owner(target, node.name)
       end
 
-      def initialize(target, constants)
+      def initialize(target, constants, loaded: nil)
         @target = target
         @constants = constants
+        @loaded = loaded
         @reserved = []
       end
 
@@ -37,6 +38,21 @@ module Incrementally
       end
 
       private
+
+      def each_method(statements, context)
+        visibility = :public
+
+        statements.body.each do |item|
+          case item
+          in Prism::DefNode[receiver: nil]
+            yield item, visibility, context
+          in Prism::CallNode[receiver: nil, arguments: nil, block: nil, name: :private | :protected | :public]
+            visibility = item.name
+          else
+            raise Unsupported.new('Expected an ordinary method or visibility declaration', line: item.location.start_line)
+          end
+        end
+      end
 
       def deferred_block?(call)
         false

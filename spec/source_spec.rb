@@ -29,6 +29,22 @@ RSpec.describe Incrementally::Source do
     expect(changes(source, source.sub('rate: TAX', 'rate: 1'))).to eq([:total])
   end
 
+  [
+    'class << other; def tax = 1; end',
+    'class << self; attr_reader :tax; end',
+    'class << self; def self.tax = 1; end',
+    'class << self; def tax = 1; end; def self.tax = 2'
+  ].each do |body|
+    it "rejects #{body}" do
+      expect { described_class.new("class Order; #{body}; end") }.to raise_error(Incrementally::Unsupported)
+    end
+  end
+
+  it 'reloads if the visibility of an existing singleton method changes' do
+    code = 'class Order; class << self; private; def tax = 1; end; end'
+    expect { changes(code, code.sub('private', 'public')) }.to raise_error(Incrementally::Unsupported, /visibility/)
+  end
+
   it 'finds new methods and existing methods that moved' do
     expect(changes(source, source.sub('protected', "def due = true\n  protected"))).to eq(%i[due label])
   end
@@ -46,9 +62,36 @@ RSpec.describe Incrementally::Source do
     expect { described_class.new('class lookup()::Quote; def price = 1; end') }.to raise_error(Incrementally::Unsupported)
   end
 
+  it 'keeps nested and qualified names in order without treating absolute paths as relative' do
+    source = described_class.new('module Billing; class Cart::Quote; end; end')
+    expect(source.names).to eq(%i[Billing Cart Quote])
+    expect { described_class.new('module Billing; class ::Quote; end; end') }.to raise_error(Incrementally::Unsupported)
+  end
+
   it 'allows a method alongside a no-op and a frozen literal table' do
     code = 'class X; TABLE = { free: { rate: 1 }.freeze }.freeze; def skip; end; def cost = 2; end'
     expect(changes(code, code.sub('2', '3'))).to eq([:cost])
+  end
+
+  it 'accepts immutable scalar values and integer ranges without evaluating them' do
+    code = 'class X; TABLE = [true, false, nil, 0.5, /abc/i, 1..5].freeze; def cost = 2; end'
+    expect(changes(code, code.sub('2', '3'))).to eq([:cost])
+    expect { changes(code, code.sub('abc', 'def')) }.to raise_error(Incrementally::Unsupported, /TABLE changed/)
+    expect { changes(code, code.sub('abc', '#{pattern}')) }.to raise_error(Incrementally::Unsupported)
+    expect { changes(code, code.sub('1..5', '1..limit')) }.to raise_error(Incrementally::Unsupported)
+  end
+
+  it 'recognizes Rails delegation on ordinary classes and modules' do
+    { 'class' => Class.new, 'module' => Module.new }.each do |kind, target|
+      code = "#{kind} X; delegate :name, to: :account; def cost = 2; end"
+      before = described_class.new(code, target: target)
+      after = described_class.new(code.sub('2', '3'), target: target)
+      expect(after.changes_from(before).map(&:name)).to eq([:cost])
+      expect { described_class.new(code.sub('cost', 'name'), target: target) }.to raise_error(Incrementally::Unsupported)
+
+      target.define_singleton_method(:delegate) { |*| nil }
+      expect { described_class.new(code, target: target) }.to raise_error(Incrementally::Unsupported, /delegate/)
+    end
   end
 
   it 'rejects changes inside a frozen literal table' do
@@ -61,7 +104,13 @@ RSpec.describe Incrementally::Source do
     expect { changes(code, code.sub('2', '3')) }.to raise_error(Incrementally::Unsupported)
   end
 
-  ['{}', '{ free: {} }.freeze', "'USD'", "{ currency: 'USD' }.freeze"].each do |value|
+  it 'accepts frozen arrays of immutable values and reloads when a value changes' do
+    code = 'class X; ZONES = [:us, [:ca].freeze].freeze; def price = 10; end'
+    expect(changes(code, code.sub('10', '20'))).to eq([:price])
+    expect { changes(code, code.sub(':ca', ':mx')) }.to raise_error(Incrementally::Unsupported)
+  end
+
+  ['{}', '{ free: {} }.freeze', "'USD'", "{ currency: 'USD' }.freeze", '[:us]', '[[]].freeze', '%w[us ca].freeze'].each do |value|
     it "rejects constants with mutable values like #{value}" do
       code = "class X; TABLE = #{value}; def cost = 2; end"
       expect { changes(code, code.sub('2', '3')) }.to raise_error(Incrementally::Unsupported)
@@ -95,6 +144,19 @@ RSpec.describe Incrementally::Source do
     expect(changes(code, code.sub('¥', '￥'))).to eq([:yen])
   end
 
+  [
+    "def label = <<~TEXT\nold\nTEXT",
+    "def label = <<~TEXT; def price\nold\nTEXT\n10\nend",
+    "LABEL = <<~TEXT.freeze\nold\nTEXT"
+  ].each do |expression|
+    it "reloads when a heredoc falls outside a method in #{expression.lines.first.strip}" do
+      code = "class X\n#{expression}\nend"
+      expect { changes(code, code.sub('old', 'new')) }.to raise_error(Incrementally::Unsupported, /heredoc/) do |error|
+        expect(error.line).to eq(2)
+      end
+    end
+  end
+
   it 'still patches ordinary instance variables and ignores variable names in strings' do
     code = 'class X; def self.label = "@price"; def price = @price ||= 10; end'
     expect(changes(code, code.sub('10', '20'))).to eq([:price])
@@ -113,6 +175,8 @@ RSpec.describe Incrementally::Source do
     'def self.total = @total ||= 10',
     'def self.total = @prices[:total] ||= 10',
     'def self.total(price = @price) = price || 10',
+    'def self.total; fetch; rescue KeyError; @fallback ||= 10; end',
+    'def total; fetch; ensure; @@last = 10; end',
     'def self.total = instance_variable_get(:@total) || 10',
     'def total = self.class.instance_variable_get(:@total) || 10',
     'def total = X.instance_variable_set(:@total, 10)',
@@ -144,7 +208,7 @@ RSpec.describe Incrementally::Source do
     'prepend Logger', 'validates :amount, presence: true', 'before_save :calculate',
     'delegate :name, to: :buyer', 'has_many :items', 'define_method(:dynamic) { 1 }',
     'DEFAULT = Pricing.price', 'SAVED = instance_method(:total)', 'class << self; end',
-    'def total = 5', 'private :total', "def other = <<~TEXT\nhi\nTEXT"
+    'def total = 5', 'private :total'
   ].each do |expression|
     it "rejects files containing #{expression.lines.first.strip}" do
       code = source.sub('protected', "#{expression}\n  protected")

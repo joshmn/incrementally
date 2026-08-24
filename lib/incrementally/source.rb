@@ -4,11 +4,12 @@ module Incrementally
   class Source
     attr_reader :names, :definitions, :structure, :headers, :directive
 
-    def initialize(text, target: nil)
+    def initialize(text, target: nil, loaded: nil)
       file = ParsedFile.new(text)
       @directive = file.directive
       @heredocs = file.heredocs
       @target = target
+      @loaded = loaded
       @names = []
       @headers = []
       @definitions = {}
@@ -56,6 +57,18 @@ module Incrementally
 
     def class_state?
       definitions.each_value.any?(&:class_state?)
+    end
+
+    def callers_of(name)
+      @callers ||= definitions.each_value.each_with_object({}) do |definition, callers|
+        definition.host_calls&.each_key { |callee| (callers[callee] ||= []) << definition.name }
+      end
+
+      names = [name]
+      names.each do |callee|
+        @callers[callee]&.each { |caller| names << caller unless names.include?(caller) }
+      end
+      names
     end
 
     protected
@@ -108,7 +121,7 @@ module Incrementally
       case item
       when Prism::DefNode
         record_method(item, visibility: @visibility)
-      when Prism::ModuleNode
+      when Prism::ModuleNode, Prism::SingletonClassNode
         parse_declaration(item)
       when Prism::CallNode
         parse_call(item)
@@ -125,8 +138,8 @@ module Incrementally
       raise error.at(line: item.location.start_line, detail: 'Unsupported method definition')
     end
 
-    def record_method(item, visibility:, class_methods: nil)
-      definition = Definition.new(item, visibility: visibility, class_methods: class_methods)
+    def record_method(item, visibility:, context: nil)
+      definition = Definition.new(item, visibility: visibility, context: context)
       raise Unsupported, "#{item.name} is defined more than once" if definitions.key?(definition.key)
 
       definitions[definition.key] = definition
@@ -136,9 +149,9 @@ module Incrementally
     end
 
     def parse_declaration(item)
-      @declarations ||= Patchables::Declarations.new(@target, @constants)
+      @declarations ||= Patchables::Declarations.new(@target, @constants, loaded: @loaded)
       name, signature = @declarations.record(item) do |node, visibility, kind|
-        record_method(node, visibility: visibility, class_methods: kind)
+        record_method(node, visibility: visibility, context: kind)
       end
       structure.record(item, :call, name, @visibility, signature)
     end

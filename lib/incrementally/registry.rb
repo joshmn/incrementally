@@ -2,22 +2,29 @@
 
 module Incrementally
   class Registry
-    def initialize(roots:, loader: nil)
+    def initialize(roots:, loader: nil, app_root: nil)
       @roots = roots.map { |root| "#{File.expand_path(root)}/" }
+      @app_root = "#{File.expand_path(app_root)}/" if app_root
       @loader = loader
       @loaded = {}
+      @captures = Captures.new
     end
 
     def record(target:, path:)
-      return unless path.start_with?(*@roots) && path.end_with?('.rb') && target.is_a?(Module)
+      return unless path.end_with?('.rb') && target.is_a?(Module)
+      watched = path.start_with?(*@roots)
+      return unless watched || @app_root && path.start_with?(@app_root)
 
-      @loaded[path] = LoadedFile.new(target: target, path: path)
+      file = LoadedFile.new(target: target, path: path)
+      @captures.record(path, file)
+      @loaded[path] = file if watched
     rescue SystemCallError
       @loaded.delete(path)
     end
 
     def clear
       @loaded.clear
+      @captures = Captures.new
     end
 
     def modified_paths
@@ -58,6 +65,7 @@ module Incrementally
 
       apply(patches) { autoloads.each(&:register) }
       @loaded.merge!(pending)
+      pending.each { |path, file| @captures.record(path, file) }
 
       return yield(patches, autoloads) if block_given?
 
@@ -75,9 +83,9 @@ module Incrementally
     end
 
     def plan(target:, path:, previous:, current:)
-      after = Source.new(current, target: target)
+      after = Source.new(current, target: target, loaded: @loaded)
       begin
-        before = Source.new(previous, target: target)
+        before = Source.new(previous, target: target, loaded: @loaded)
       rescue Unsupported => error
         raise error.at(previous: true)
       end
@@ -92,13 +100,15 @@ module Incrementally
       raise Unsupported, 'The loaded constant no longer matches the file' unless scope.equal?(target) && target.name == after.names.join('::')
 
       changes.map do |definition|
-        Patch.new(
+        patch = Patch.new(
           target: target,
           path: path,
           source: after,
           definition: definition,
           previous: before.definitions[definition.key]
         )
+        @captures.check!(patch, before)
+        patch
       end
     end
 
