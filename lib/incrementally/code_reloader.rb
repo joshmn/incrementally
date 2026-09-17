@@ -31,6 +31,10 @@ module Incrementally
       true
     end
 
+    def force(reason)
+      fallback(reason, watcher.changes.to_h.keys)
+    end
+
     def defer(others = [])
       names = others.filter_map { |other| other.class.name }.uniq
       detail = names.empty? ? 'Another watcher also reported a change' : "Also changed according to #{names.join(', ')}"

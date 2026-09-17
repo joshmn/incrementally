@@ -9,6 +9,9 @@ module Incrementally
     def self.run(samples)
       abort 'Run this benchmark in development.' unless Rails.env.development?
       abort 'Pass a positive number of samples.' unless samples.match?(/\A[1-9]\d*\z/)
+      controls = Controls.new(Rails.root)
+      abort 'Incremental reloading is off. Run bin/rails incrementally:toggle first.' if controls.disabled?
+      abort 'A full reload is pending. Make a request before benchmarking.' if controls.requested?
 
       puts "Timing #{samples} edits after #{WARMUPS} warmups per process. Avoid saving other files while this runs."
       rows = Dir.mktmpdir('incrementally-') do |dir|

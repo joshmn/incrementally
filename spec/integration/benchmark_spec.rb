@@ -49,6 +49,28 @@ RSpec.describe 'bin/rails incrementally:benchmark' do
     Open3.capture2e(RbConfig.ruby, 'rails', task, chdir: @root)
   end
 
+  it 'queues a full reload and toggles the switch without booting or consuming either marker' do
+    directory = File.join(@root, 'tmp/incrementally')
+    output, status = command('incrementally:reload')
+    expect(status.success?).to be(true), output
+    expect(File.file?(File.join(directory, 'once'))).to be(true)
+    output, status = command('incrementally:benchmark[1]')
+    expect(status.success?).to be(false)
+    expect(output).to include('pending')
+    output, status = command('incrementally:toggle')
+    expect(status.success?).to be(true), output
+    expect(output).to include('off')
+    expect(File.file?(File.join(directory, 'off'))).to be(true)
+    output, status = command('incrementally:benchmark[1]')
+    expect(status.success?).to be(false)
+    expect(output).to include('incrementally:toggle')
+    output, status = command('incrementally:toggle')
+    expect(status.success?).to be(true), output
+    expect(output).to include('is on')
+    expect(Dir.children(directory)).to eq(['once'])
+    expect(File.exist?(File.join(@root, 'prepared'))).to be(false)
+  end
+
   it 'compares the reloaders with the default sample count and removes the temporary class' do
     output, status = command('incrementally:benchmark')
 

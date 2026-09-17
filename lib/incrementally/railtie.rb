@@ -7,10 +7,28 @@ module Incrementally
     config.incrementally.integrations = []
     config.incrementally.prepare_on_reload_only = []
     config.incrementally.log = true
+    config.incrementally.hard_refresh = false
     config.incrementally.latency = nil
     config.incrementally.debounce = nil
 
     rake_tasks do
+      desc 'Run a full Rails reload on the next development request'
+      task 'incrementally:reload' do
+        abort 'Run this task in development.' unless Rails.env.development?
+
+        Controls.new(Rails.root).request
+        puts 'Rails will reload the app on the next request.'
+      end
+
+      desc 'Turn incremental reloading off or back on in development'
+      task 'incrementally:toggle' do
+        abort 'Run this task in development.' unless Rails.env.development?
+
+        controls = Controls.new(Rails.root)
+        controls.toggle
+        puts controls.disabled? ? 'Incremental reloading is off.' : 'Incremental reloading is on.'
+      end
+
       desc 'Compare Rails and Incrementally after editing a temporary Ruby class in development'
       task 'incrementally:benchmark', [:samples] do |_, args|
         require 'incrementally/reload_benchmark'
@@ -26,6 +44,8 @@ module Incrementally
       next unless app.config.reloading_enabled? && app.config.reload_classes_only_on_change
       next if app.config.allow_concurrency == :unsafe || app.config.eager_load
       next unless RailsAdapter.supported?(app.config.file_watcher)
+
+      app.config.middleware.insert_before(ActionDispatch::Reloader, HardRefresh) if settings.hard_refresh
 
       roots = settings.paths.map { |dir| app.root.join(dir) }
       registry = Registry.new(roots: roots, loader: app.autoloaders.main, app_root: app.root)

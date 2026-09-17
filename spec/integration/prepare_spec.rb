@@ -70,6 +70,20 @@ RSpec.describe 'Rails prepare callbacks' do
     expect(app.request).to include('prepares' => 1, 'unloads' => 1, 'patches' => [])
   end
 
+  it 'retains a manual reload request if a prepare callback raises' do
+    app.request
+    once = File.join(app.root, 'tmp/incrementally/once')
+    FileUtils.mkdir_p(File.dirname(once))
+    FileUtils.touch(once)
+    app.edit(currency, from: '$', to: 'broken')
+    expect(app.request).to include('message' => 'invalid price', 'unloads' => 1)
+    expect(File.exist?(once)).to be(true)
+
+    app.edit(currency, from: 'broken', to: 'CAD')
+    expect(app.request).to include('unloads' => 2, 'patches' => [])
+    expect(File.exist?(once)).to be(false)
+  end
+
   context 'with a registry that can only be populated once per class load' do
     let(:registry) do
       <<~RUBY

@@ -38,7 +38,9 @@ module Incrementally
       integrations = @app.config.incrementally.integrations.filter_map { |integration| integration.attach(@app) }
       reloader = CodeReloader.new(watcher: watcher, registry: @registry, integrations: integrations, &callback)
       patch_reloader = build_patch_reloader
-      @app.reloader.check = ReloadCheck.new(reloaders: @app.reloaders, code_reloader: reloader) do
+      controls = Controls.new(@app.root)
+      @app.reloader.to_run(:after, prepend: true) { controls.complete }
+      @app.reloader.check = ReloadCheck.new(reloaders: @app.reloaders, code_reloader: reloader, controls: controls) do
         patch_reloader.prepare!
       end
 
