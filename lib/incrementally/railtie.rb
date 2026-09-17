@@ -7,7 +7,7 @@ module Incrementally
     config.incrementally.integrations = []
     config.incrementally.prepare_on_reload_only = []
     config.incrementally.log = true
-    config.incrementally.hard_refresh = false
+    config.incrementally.shortcut = false
     config.incrementally.latency = nil
     config.incrementally.debounce = nil
 
@@ -45,7 +45,9 @@ module Incrementally
       next if app.config.allow_concurrency == :unsafe || app.config.eager_load
       next unless RailsAdapter.supported?(app.config.file_watcher)
 
-      app.config.middleware.insert_before(ActionDispatch::Reloader, HardRefresh) if settings.hard_refresh
+      if settings.shortcut
+        app.config.middleware.insert_before(ActionDispatch::Reloader, Shortcut, app.root, settings.shortcut)
+      end
 
       roots = settings.paths.map { |dir| app.root.join(dir) }
       registry = Registry.new(roots: roots, loader: app.autoloaders.main, app_root: app.root)

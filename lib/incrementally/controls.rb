@@ -38,7 +38,6 @@ module Incrementally
       @disabled = disabled?
       @pending = stamp
       return :manual_reload if @pending
-      return :hard_refresh if HardRefresh.requested?
       return :disabled if @disabled && (changed || !was_disabled)
     end
 

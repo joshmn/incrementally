@@ -7,7 +7,7 @@ Gem::Specification.new do |spec|
   spec.summary               = 'Change a Ruby method in development without reloading your entire Rails app'
   spec.required_ruby_version = '>= 3.4'
 
-  spec.files = Dir['lib/**/*.rb', 'README.md']
+  spec.files = Dir['lib/**/*.rb', 'lib/incrementally/shortcut.js', 'README.md']
 
   spec.add_dependency 'prism', '>= 1.4', '< 2'
   spec.add_dependency 'railties', '>= 8.0', '< 8.2'

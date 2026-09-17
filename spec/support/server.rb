@@ -29,6 +29,7 @@ class TestApp < Rails::Application
   config.file_watcher = Class.new(ActiveSupport::FileUpdateChecker) if ARGV.first == 'custom'
   config.reload_classes_only_on_change = false if ARGV.first == 'always'
   config.incrementally.log = false if ARGV.first == 'silent'
+  config.incrementally.shortcut = true if ARGV.first == 'shortcut'
 
   if ARGV.first == 'evented_tuned'
     config.incrementally.latency = 0.01
@@ -160,7 +161,12 @@ while (line = $stdin.gets)
     end
 
     start = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-    response = client.get(line.strip)
+    if line.start_with?('browser ')
+      verb, path, headers = JSON.parse(line.delete_prefix('browser '))
+      response = client.request(verb, path, headers)
+    else
+      response = client.get(line.strip)
+    end
     elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - start
 
     result = {
