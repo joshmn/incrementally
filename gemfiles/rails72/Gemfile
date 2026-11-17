@@ -1,0 +1,9 @@
+# frozen_string_literal: true
+
+source 'https://rubygems.org'
+
+gemspec path: '../..'
+gem 'activerecord', '>= 7.2.2.1', '< 8'
+gem 'prism', '1.4.0'
+
+eval_gemfile '../common.rb'
