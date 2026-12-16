@@ -1,0 +1,40 @@
+name: Test
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  spec:
+    name: Ruby ${{ matrix.ruby }} / Rails ${{ matrix.rails }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - ruby: '3.4'
+            rails: '7.2'
+            directory: gemfiles/rails72
+          - ruby: '3.4'
+            rails: '8.0'
+            directory: gemfiles/rails80
+          - ruby: '3.4'
+            rails: '8.1'
+            directory: .
+          - ruby: '4.0'
+            rails: '8.1'
+            directory: .
+    steps:
+      - uses: actions/checkout@v6
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+      - run: bundle install
+        working-directory: ${{ matrix.directory }}
+      - run: bundle exec rspec -I spec --require spec_helper spec
+        if: matrix.directory == '.'
+      - run: bundle exec ruby -C../.. -S rspec spec
+        working-directory: ${{ matrix.directory }}
+        if: matrix.directory != '.'
+      - run: gem build incrementally.gemspec
