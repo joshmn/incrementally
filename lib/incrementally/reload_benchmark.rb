@@ -92,6 +92,7 @@ module Incrementally
       @app.config.before_initialize do |app|
         settings = app.config.incrementally
         abort 'Incrementally is disabled. Check config.incrementally.paths.' if settings.paths.empty?
+        settings.eager_reload = false
         settings.paths = @incremental ? settings.paths + [@dir] : []
       end
       require File.expand_path('config/environment')

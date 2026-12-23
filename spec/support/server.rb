@@ -31,7 +31,8 @@ class TestApp < Rails::Application
   config.incrementally.log = false if ARGV.first == 'silent'
   config.incrementally.shortcut = true if ARGV.first == 'shortcut'
 
-  if ARGV.first == 'evented_tuned'
+  if %w[evented_tuned evented_eager].include?(ARGV.first)
+    config.incrementally.eager_reload = true if ARGV.first == 'evented_eager'
     config.incrementally.latency = 0.01
     config.incrementally.debounce = 0.03
   end
@@ -104,6 +105,11 @@ $stdout.sync = true
 puts(JSON.generate(ready: true, version: Rails.version))
 
 while (line = $stdin.gets)
+  if line.strip == 'background_logs'
+    puts(JSON.generate(TestApp::LOG.string.lines.grep(/\[Incrementally\]/).map(&:strip)))
+    next
+  end
+
   patches.clear
   notifications.clear
   TestApp::LOG.truncate(0)
@@ -111,6 +117,27 @@ while (line = $stdin.gets)
 
   begin
     case line.strip
+    when 'busy'
+      Rails.application.executor.wrap do
+        FileUtils.touch('reading')
+        Timeout.timeout(6) do
+          loop do
+            waiting = ActiveSupport::Dependencies.interlock.raw_state do |threads|
+              threads.any? { |thread, state| thread.name == 'incrementally' && state[:sleeper] == :start_exclusive }
+            end
+            break if waiting
+
+            sleep(0.005)
+          end
+        end
+        puts(JSON.generate(currency: Currency.new.symbol, prepares: prepares))
+      end
+      next
+    when 'state'
+      Rails.application.executor.wrap do
+        puts(JSON.generate(currency: Currency.new.symbol, prepares: prepares, unloads: unloads))
+      end
+      next
     when 'probe'
       puts(JSON.generate(
         updated: Array.new(2) { code_reloader.updated? },

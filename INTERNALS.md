@@ -67,6 +67,16 @@ Leave `latency` and `debounce` unset to keep Listen's defaults. Both take nonneg
 * `latency` goes to Listen. On macOS it controls how long FSEvents can collect changes before delivering them. Some adapters ignore it.
 * Setting `debounce` replaces Listen's callback delay. Each notification restarts the quiet period before the watcher reports the batch ready. Set it to `0` to skip the delay. Requests don't sleep through that wait. A request that comes in too soon can still get the previous version.
 
+### What happens between save and refresh?
+
+By default, nothing beyond collecting the filenames. Set `config.incrementally.eager_reload = true` with the evented watcher and [FileEvents](lib/incrementally/file_events.rb) starts a thread for the batch. Save again during the debounce period and the same thread waits a little longer. Save during a reload and it checks for another batch before it exits. Polling works the same either way.
+
+[EagerReload](lib/incrementally/eager_reload.rb) enters the Rails executor and takes the unload lock. A request that's already using your classes gets to finish. If it handled the edit too, the thread has nothing left to do. Otherwise it calls `app.reloader.wrap {}`, which runs the same reload check as a request. Once the reload starts, a new request waits for it to finish.
+
+This can run `to_prepare` on a background thread in each development process that sees the save. Three saves far enough apart can run it three times before you get back to your browser. If a callback raises, check the log. The next request tries a full reload. A failed full reload stays pending until it succeeds.
+
+The thread leaves `tmp/incrementally/once` and `tmp/incrementally/off` to the usual reload check. The `incrementally:benchmark` task turns eager reloading off in its two test processes so it can time the reload itself.
+
 ### Two saves, one notification?
 
 In Discourse, adding a class in one file and changing a controller to call it produced two separate notifications with both settings at 10ms. All 23 times.
@@ -181,7 +191,7 @@ If a callback raises, you'll see the exception. The callbacks don't run again on
 
 ## What could still go wrong?
 
-Say another class did this before you [fixed the free shipping thing](README.md#what-can-you-edit).
+Say another class did this before you [fixed the free shipping thing](README.md#the-lifecycle-of-an-edit).
 
 ```ruby
 FREE_SHIPPING = ShippingCalculator.method(:free?)

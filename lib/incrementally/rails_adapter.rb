@@ -39,9 +39,21 @@ module Incrementally
       reloader = CodeReloader.new(watcher: watcher, registry: @registry, integrations: integrations, &callback)
       patch_reloader = build_patch_reloader
       controls = Controls.new(@app.root)
-      @app.reloader.to_run(:after, prepend: true) { controls.complete }
+
+      @app.reloader.to_run(:around, prepend: true) do |_, run|
+        run.call
+        controls.complete
+      rescue StandardError, ScriptError
+        watcher.invalidate
+        raise
+      end
+
       @app.reloader.check = ReloadCheck.new(reloaders: @app.reloaders, code_reloader: reloader, controls: controls) do
         patch_reloader.prepare!
+      end
+
+      if @app.config.incrementally.eager_reload && @original != ActiveSupport::FileUpdateChecker
+        watcher.eager_reload = EagerReload.new(@app, controls, watcher)
       end
 
       reloader

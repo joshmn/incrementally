@@ -8,6 +8,7 @@ module Incrementally
     config.incrementally.prepare_on_reload_only = []
     config.incrementally.log = true
     config.incrementally.shortcut = false
+    config.incrementally.eager_reload = false
     config.incrementally.latency = nil
     config.incrementally.debounce = nil
 
