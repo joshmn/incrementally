@@ -195,7 +195,9 @@ Both are in seconds. `latency` controls how often the watcher delivers changes o
 
 ### Why wait until you hit refresh?
 
-With the evented watcher above, add `config.incrementally.eager_reload = true` to `config/environments/development.rb`.
+Rails polls by default. To reload on save, install `listen`, set `config.file_watcher` as shown above and add `config.incrementally.eager_reload = true` to `config/environments/development.rb`. You can skip the timing settings.
+
+If you turn on eager reloading with a different watcher, Incrementally raises an error at boot. It leaves your watcher alone.
 
 Save the file and watch the log. By the time you switch back to your browser, Incrementally may have already patched the code and run `to_prepare`. Even if you never hit refresh. [That's why it's off by default.](INTERNALS.md#what-happens-between-save-and-refresh)
 

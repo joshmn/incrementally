@@ -1,5 +1,27 @@
 # frozen_string_literal: true
 
+require 'open3'
+
+RSpec.describe 'Eager reload configuration' do
+  { 'incremental' => 'polling', 'custom' => 'custom' }.each do |mode, watcher|
+    it "rejects the #{watcher} watcher at boot" do
+      Dir.mktmpdir do |root|
+        FileUtils.cp_r(Dir[File.expand_path('../fixtures/*', __dir__)], root)
+        FileUtils.mkdir_p(File.join(root, 'config/environments'))
+        config = File.join(root, 'config/environments/development.rb')
+        File.write(config, 'Rails.application.config.incrementally.eager_reload = true')
+
+        server = File.expand_path('../support/server.rb', __dir__)
+        output, status = Open3.capture2e(RbConfig.ruby, server, mode, chdir: root)
+
+        expect(status.success?).to be(false), output
+        expect(output).to include('ArgumentError', 'config.incrementally.eager_reload requires',
+                                  'config.file_watcher = ActiveSupport::EventedFileUpdateChecker')
+      end
+    end
+  end
+end
+
 RSpec.describe 'Reloading before the request' do
   let(:mode) { 'evented_eager' }
   let(:settings) { '' }

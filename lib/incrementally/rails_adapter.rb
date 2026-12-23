@@ -3,14 +3,24 @@
 module Incrementally
   class RailsAdapter
     def self.supported?(watcher)
-      return true if watcher == ActiveSupport::FileUpdateChecker
+      watcher == ActiveSupport::FileUpdateChecker || evented?(watcher)
+    end
 
+    def self.evented?(watcher)
       watcher.is_a?(Class) && watcher.name == 'ActiveSupport::EventedFileUpdateChecker'
     end
 
     def self.install(app:, registry:)
-      return unless supported?(app.config.file_watcher)
       return unless app.config.reloading_enabled? && app.config.reload_classes_only_on_change
+
+      if app.config.incrementally.eager_reload && !evented?(app.config.file_watcher)
+        raise ArgumentError, 'config.incrementally.eager_reload requires ' \
+                             'config.file_watcher = ActiveSupport::EventedFileUpdateChecker. ' \
+                             'Install listen and set the watcher in config/environments/development.rb ' \
+                             'or turn eager reloading off.'
+      end
+
+      return unless supported?(app.config.file_watcher)
 
       hook = Rails::Application::Finisher.initializers.find { |item| item.name == :set_clear_dependencies_hook }
       return unless hook
@@ -52,7 +62,7 @@ module Incrementally
         patch_reloader.prepare!
       end
 
-      if @app.config.incrementally.eager_reload && @original != ActiveSupport::FileUpdateChecker
+      if @app.config.incrementally.eager_reload
         watcher.eager_reload = EagerReload.new(@app, controls, watcher)
       end
 
