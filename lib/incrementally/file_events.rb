@@ -2,6 +2,8 @@
 
 module Incrementally
   class FileEvents < ActiveSupport::EventedFileUpdateChecker::Core
+    attr_writer :eager_reload
+
     def initialize(files, directories, latency: nil, debounce: nil)
       @options = {}
       @options[:latency] = seconds(latency, :latency) unless latency.nil?
@@ -24,6 +26,16 @@ module Incrementally
       @listener&.wait_for_state(:processing_events)
     end
 
+    def stop
+      super
+      return unless @worker
+
+      @events_lock.synchronize do
+        @worker = nil
+        @wake.signal
+      end
+    end
+
     def changed(modified, added, removed)
       changes = {}
       modified.each { |file| changes[file] = :modified if watching?(file) }
@@ -37,6 +49,7 @@ module Incrementally
 
         @pending.merge!(changes) { |_, previous, current| current == :modified ? previous : current }
         @ready_at = now + @debounce if @debounce && !@reported
+        schedule if @eager_reload
       end
     rescue SystemCallError
       invalidate
@@ -49,6 +62,10 @@ module Incrementally
       end
 
       @events_lock.synchronize { @reported = ready? }
+    end
+
+    def eager_reload_pending?
+      @events_lock.synchronize { @worker == Thread.current && @pending && ready? }
     end
 
     def partial?
@@ -82,6 +99,34 @@ module Incrementally
     end
 
     private
+
+    def schedule
+      @scheduled = true
+      return if @worker&.alive?
+
+      @wake ||= ConditionVariable.new
+      @worker = Thread.new do
+        Thread.current.name = 'incrementally'
+        @eager_reload.call while next_batch?
+      end
+    end
+
+    def next_batch?
+      @events_lock.synchronize do
+        while @worker == Thread.current && @scheduled && @pending&.any?
+          delay = @ready_at ? @ready_at - now : 0
+          if delay <= 0
+            @scheduled = false
+            return true
+          end
+
+          @wake.wait(@events_lock, delay)
+        end
+
+        @worker = nil if @worker == Thread.current
+        false
+      end
+    end
 
     def ready?
       @pending.nil? || (@pending.any? && (!@ready_at || now >= @ready_at))

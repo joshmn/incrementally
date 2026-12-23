@@ -1,10 +1,12 @@
 # Incrementally
 
-**Your Rails app is plenty fast the second time you hit refresh.**
+**Your Rails app is only fast the second time you hit refresh.**
 
 Unfortunately, by then you've moved `puts 'here'` up three lines and saved the file again.
 
-Incrementally is a code reloader for Rails development. You can add a class, use it in a model and change the controller that calls it, all without reloading the rest of your app.
+Incrementally is a code reloader for Rails that modifies code changes in memory instead of reloading all of it. 
+
+It's fast:
 
 | App | Rails | Incrementally |
 |---|---:|---:|
@@ -13,9 +15,9 @@ Incrementally is a code reloader for Rails development. You can add a class, use
 
 That's the [median time from saving the file to getting a response](benchmark/real-apps.md#which-of-those-extra-25-models-got-faster) after changing one method on one model in each app.
 
-Do that 69 times in GitLab and you've spent **4 minutes and 49 seconds** waiting. With Incrementally, **27 seconds**.
+Do that 69 times in GitLab and you've spent **4 minutes and 49 seconds** waiting. With Incrementally, **27 seconds**. That's enough time for espresso so maybe you want that.
 
-## tl;dr
+## Speed run this mf
 
 ```sh
 bundle add incrementally -g development
@@ -25,9 +27,13 @@ Restart your Rails server. Load a page, change some Ruby code it uses, save and 
 
 Have a look at `log/development.log`. You'll see what Incrementally patched, which files it registered for autoload or why Rails did a full reload.
 
-Ruby 3.4+ · Railties `>= 7.2.2.1, < 8.2` · [Experimental](#drawbacks)
+Requires Ruby 3.4+, Railties `>= 7.2.2.1, < 8.2`, and this should be considered [experimental](#drawbacks).
 
-[Benchmark your app](#how-much-time-would-this-save-on-your-app) · [What can you edit?](#what-can-you-edit) · [Force a reload](#can-you-just-reload-the-whole-thing) · [Configuration](#configuration)
+* [Benchmark your app](#how-much-time-would-this-save-on-your-app) · 
+* [What can you edit?](#the-lifecycle-of-an-edit)
+* [Reload on save](#why-wait-until-you-hit-refresh)
+* [Force a reload](#can-you-just-reload-the-whole-thing) 
+* [Configuration](#configuration)
 
 ## How much time would this save on your app?
 
@@ -42,13 +48,11 @@ That boots your app twice, once with each reloader. Each gets two warmups and 69
 | Rails | 64.69 | 70.72 | 13.88 |
 | Incrementally | **12.21** | **16.23** | 11.30 |
 
-Have a look at `No edit`. That's how long it took to call the method again without touching the file. With Incrementally the two medians were less than a millisecond apart.
+Have a look at `No edit`: that's how long it took to call the method again without touching the file. With Incrementally the two medians were less than a millisecond apart. Cycles go vroom.
 
-The clock starts when the file hits disk and stops when the updated method returns. That includes your file watcher and `to_prepare`. The numbers up top also include a request to the app.
+In a hurry? `bin/rails 'incrementally:benchmark[10]'` works too. Or `1` I guess. Default is 69.
 
-In a hurry? `bin/rails 'incrementally:benchmark[10]'` works too.
-
-## What can you edit?
+## The lifecycle of an edit
 
 You offer free shipping on orders of $50 or more. At $50.01, shipping's free. At $50, you're charging for shipping.
 
@@ -188,6 +192,14 @@ config.incrementally.debounce = 0.01
 ```
 
 Both are in seconds. `latency` controls how often the watcher delivers changes on systems that support it. `debounce` gives your editor a chance to finish announcing three times that you saved the file once.
+
+### Why wait until you hit refresh?
+
+With the evented watcher above, add `config.incrementally.eager_reload = true` to `config/environments/development.rb`.
+
+Save the file and watch the log. By the time you switch back to your browser, Incrementally may have already patched the code and run `to_prepare`. Even if you never hit refresh. [That's why it's off by default.](INTERNALS.md#what-happens-between-save-and-refresh)
+
+If the edit needs a full reload, Rails can unload the classes early too. Your request still pays to load the ones it uses. And if you beat the file watcher, you can still get the old answer.
 
 ### Using Lookbook?
 

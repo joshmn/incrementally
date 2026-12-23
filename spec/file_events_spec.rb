@@ -68,6 +68,40 @@ RSpec.describe Incrementally::FileEvents do
     expect { described_class.new([], {}, debounce: Float::NAN) }.to raise_error(ArgumentError, /debounce/)
   end
 
+  it 'debounces eager reloads and uses one worker for saves during a reload' do
+    watcher = described_class.new([], { extras => [:rb] }, debounce: 0.03)
+    batches = Queue.new
+    resume = Queue.new
+    watcher.eager_reload = lambda do
+      batches << [Thread.current, watcher.drain]
+      resume.pop
+    end
+
+    watcher.changed([first], [], [])
+    watcher.changed([first, second], [], [])
+    worker, batch = batches.pop(timeout: 2)
+    expect(batch).to eq(first => :modified, second => :modified)
+    watcher.changed([second], [], [])
+    resume << true
+    expect(batches.pop(timeout: 2)).to eq([worker, { second => :modified }])
+    resume << true
+    expect(worker.join(2)).to equal(worker)
+  ensure
+    resume&.close
+    watcher&.finalizer&.call
+  end
+
+  it 'cancels an outstanding debounce when the listener stops' do
+    watcher = described_class.new([], { extras => [:rb] }, debounce: 60)
+    watcher.eager_reload = -> { raise 'unexpected reload' }
+    watcher.changed([first], [], [])
+    worker = watcher.instance_variable_get(:@worker)
+    watcher.stop
+    expect(worker.join(2)).to equal(worker)
+  ensure
+    watcher&.finalizer&.call
+  end
+
   it 'keeps a reported batch ready when the caller arrives before Rails drains it' do
     clock = Class.new(described_class) { attr_accessor :now }
     watcher = clock.new([], { extras => [:rb] }, debounce: 0.01)

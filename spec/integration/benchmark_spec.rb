@@ -90,6 +90,7 @@ RSpec.describe 'bin/rails incrementally:benchmark' do
     write('config/environments/development.rb', <<~RUBY)
       Rails.application.configure do
         config.file_watcher = ActiveSupport::EventedFileUpdateChecker
+        config.incrementally.eager_reload = true
         config.incrementally.paths = ['app/models']
       end
     RUBY

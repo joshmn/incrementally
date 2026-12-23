@@ -24,5 +24,6 @@ require 'incrementally/rails_adapter'
 require 'incrementally/railtie'
 
 module Incrementally
+  autoload :EagerReload, 'incrementally/eager_reload'
   autoload :FileEvents, 'incrementally/file_events'
 end
