@@ -181,7 +181,7 @@ If a callback raises, you'll see the exception. The callbacks don't run again on
 
 ## What could still go wrong?
 
-Say another class did this before you [fixed the free shipping thing](README.md#why-is-this-canadian-paying-for-shipping).
+Say another class did this before you [fixed the free shipping thing](README.md#what-can-you-edit).
 
 ```ruby
 FREE_SHIPPING = ShippingCalculator.method(:free?)
