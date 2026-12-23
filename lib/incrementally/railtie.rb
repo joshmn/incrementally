@@ -44,7 +44,7 @@ module Incrementally
       next unless Rails.env.development? && settings.paths.any?
       next unless app.config.reloading_enabled? && app.config.reload_classes_only_on_change
       next if app.config.allow_concurrency == :unsafe || app.config.eager_load
-      next unless RailsAdapter.supported?(app.config.file_watcher)
+      next unless settings.eager_reload || RailsAdapter.supported?(app.config.file_watcher)
 
       if settings.shortcut
         app.config.middleware.insert_before(ActionDispatch::Reloader, Shortcut, app.root, settings.shortcut)

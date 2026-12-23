@@ -69,7 +69,9 @@ Leave `latency` and `debounce` unset to keep Listen's defaults. Both take nonneg
 
 ### What happens between save and refresh?
 
-By default, nothing beyond collecting the filenames. Set `config.incrementally.eager_reload = true` with the evented watcher and [FileEvents](lib/incrementally/file_events.rb) starts a thread for the batch. Save again during the debounce period and the same thread waits a little longer. Save during a reload and it checks for another batch before it exits. Polling works the same either way.
+By default, nothing beyond collecting the filenames. Set `config.incrementally.eager_reload = true` with the evented watcher and [FileEvents](lib/incrementally/file_events.rb) starts a thread for the batch. Save again during the debounce period and the same thread waits a little longer. Save during a reload and it checks for another batch before it exits.
+
+Polling only discovers the edit when something asks. If you enable eager reloading with polling or a custom watcher, Incrementally raises `ArgumentError` at boot.
 
 [EagerReload](lib/incrementally/eager_reload.rb) enters the Rails executor and takes the unload lock. A request that's already using your classes gets to finish. If it handled the edit too, the thread has nothing left to do. Otherwise it calls `app.reloader.wrap {}`, which runs the same reload check as a request. Once the reload starts, a new request waits for it to finish.
 
