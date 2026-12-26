@@ -1,11 +1,17 @@
 # frozen_string_literal: true
 
+require_relative 'lib/incrementally/version'
+
 Gem::Specification.new do |spec|
   spec.name                  = 'incrementally'
-  spec.version               = '0.1.0'
+  spec.version               = Incrementally::VERSION
   spec.authors               = ['Josh']
-  spec.summary               = 'Change a Ruby method in development without reloading your entire Rails app'
+  spec.homepage              = 'https://github.com/joshmn/incrementally'
+  spec.summary               = 'Incremental code reloading for Rails development: Reload only what changed and leave the rest alone.'
   spec.required_ruby_version = '>= 3.4'
+
+  spec.metadata['source_code_uri'] = spec.homepage
+  spec.metadata['allowed_push_host'] = 'https://rubygems.org'
 
   spec.files = Dir['lib/**/*.rb', 'lib/incrementally/shortcut.js', 'README.md', 'INTERNALS.md', 'LIMITATIONS.md', 'benchmark/real-apps.md']
 
