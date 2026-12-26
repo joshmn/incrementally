@@ -3,6 +3,7 @@
 require 'rails'
 require 'active_support/log_subscriber'
 require 'prism'
+require 'incrementally/version'
 require 'incrementally/unsupported'
 require 'incrementally/parsed_file'
 require 'incrementally/patchables'

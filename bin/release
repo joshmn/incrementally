@@ -1,0 +1,85 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require 'open3'
+require 'rubygems'
+require_relative '../lib/incrementally/version'
+
+Dir.chdir(File.expand_path('..', __dir__))
+
+def git(*args)
+  output, status = Open3.capture2('git', *args)
+  abort "git #{args.first} failed." unless status.success?
+
+  output.strip
+end
+
+def check_main
+  abort 'Run this from the Incrementally repository.' unless git('rev-parse', '--show-toplevel') == Dir.pwd
+  abort 'Switch to main before releasing.' unless git('branch', '--show-current') == 'main'
+  abort 'Commit or stash your changes first.' unless git('status', '--porcelain').empty?
+
+  git('rev-parse', 'HEAD')
+end
+
+usage = 'Usage: bin/release [patch|minor|major|VERSION] [--dry-run] [-y]'
+if ARGV.delete('--help') || ARGV.delete('-h')
+  puts usage
+  puts 'Defaults to the current version. Use --dry-run to preview or --yes to skip confirmation.'
+  puts 'A release runs the specs, commits any version bump, pushes main and the tag, then publishes to RubyGems.org.'
+  puts 'Run bundle exec rake build to build the gem locally without publishing.'
+  exit
+end
+
+preview = ARGV.delete('--dry-run')
+confirmed = ARGV.delete('--yes') || ARGV.delete('-y')
+abort usage if ARGV.size > 1
+
+current = Gem::Version.new(Incrementally::VERSION)
+major, minor, patch = current.release.segments
+version = case ARGV.first
+when nil then current.to_s
+when 'patch' then "#{major}.#{minor}.#{patch + 1}"
+when 'minor' then "#{major}.#{minor + 1}.0"
+when 'major' then "#{major + 1}.0.0"
+else ARGV.first
+end
+
+abort usage unless Gem::Version.correct?(version)
+version = Gem::Version.new(version)
+abort usage unless version.release.to_s.match?(/\A(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}\z/)
+bump = version.to_s != current.to_s
+abort "Version must be greater than #{current}." if bump && version <= current
+
+tag = "v#{version}"
+puts 'Dry run. No files will change or be published.' if preview
+puts 'Run the specs.'
+puts "Bump incrementally from #{current} to #{version} and commit the version change." if bump
+puts "Build pkg/incrementally-#{version}.gem, tag #{tag}, push main and #{tag} to origin and publish to RubyGems.org."
+exit if preview
+
+head = check_main
+abort "#{tag} already exists." unless git('tag', '--list', tag).empty?
+remote = git('ls-remote', '--refs', 'origin', 'refs/heads/main', "refs/tags/#{tag}")
+abort "#{tag} already exists on origin." if remote.include?("refs/tags/#{tag}")
+abort 'Sync main with origin/main first.' unless remote == "#{head}\trefs/heads/main"
+
+unless confirmed
+  print "Release incrementally #{version}? [y/N] "
+  abort 'Cancelled.' unless %w[y yes].include?($stdin.gets.to_s.strip.downcase)
+end
+
+abort 'Specs failed.' unless system('bundle', 'exec', 'rake', 'spec')
+abort 'HEAD changed while running the specs.' unless check_main == head
+
+if bump
+  file = 'lib/incrementally/version.rb'
+  source = File.read(file)
+  updated = source.sub("VERSION = '#{current}'", "VERSION = '#{version}'")
+  abort "Could not update #{file}." if updated == source
+
+  File.write(file, updated)
+  git('commit', '--only', '-m', "Bump version for #{version}", '--', file)
+end
+
+exec 'bundle', 'exec', 'rake', 'release[origin]'

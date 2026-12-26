@@ -29,7 +29,7 @@ Have a look at `log/development.log`. You'll see what Incrementally patched, whi
 
 Requires Ruby 3.4+, Railties `>= 7.2.2.1, < 8.2`, and this should be considered [experimental](#drawbacks).
 
-* [Benchmark your app](#how-much-time-would-this-save-on-your-app) · 
+* [Benchmark your app](#how-much-time-would-this-save-on-your-app) 
 * [What can you edit?](#the-lifecycle-of-an-edit)
 * [Reload on save](#why-wait-until-you-hit-refresh)
 * [Force a reload](#can-you-just-reload-the-whole-thing) 
