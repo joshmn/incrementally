@@ -2,17 +2,31 @@
 
 module Incrementally
   class Railtie < Rails::Railtie
-    config.incrementally = ActiveSupport::OrderedOptions.new
-    config.incrementally.paths = ['.']
+    def self.default_settings
+      {
+        paths: ['.'],
+        prepare_on_reload_only: [],
+        log: true,
+        shortcut: false,
+        eager_reload: false,
+        latency: nil,
+        debounce: nil
+      }
+    end
+
+    config.incrementally = ActiveSupport::OrderedOptions.new.update(default_settings)
     config.incrementally.integrations = []
-    config.incrementally.prepare_on_reload_only = []
-    config.incrementally.log = true
-    config.incrementally.shortcut = false
-    config.incrementally.eager_reload = false
-    config.incrementally.latency = nil
-    config.incrementally.debounce = nil
 
     rake_tasks do
+      desc 'Add Incrementally settings to config/environments/development.rb'
+      task 'incrementally:install' do
+        abort 'Run this task in development.' unless Rails.env.development?
+
+        require 'incrementally/installer'
+
+        Installer.new(Rails.root).install
+      end
+
       desc 'Run a full Rails reload on the next development request'
       task 'incrementally:reload' do
         abort 'Run this task in development.' unless Rails.env.development?

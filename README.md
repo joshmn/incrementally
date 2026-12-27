@@ -131,7 +131,13 @@ It's tempting to put it in `checkout.rb`. How often are you saving `checkout.rb`
 
 ## Configuration
 
-These go in the configure block in `config/environments/development.rb`. Restart your server after changing one.
+You don't have to configure anything. Want the defaults in `config/environments/development.rb` so you can mess with them?
+
+```sh
+bin/rails incrementally:install
+```
+
+Run it again and it'll fill in any settings you're missing. It leaves your file watcher alone. Restart your server after changing a setting.
 
 ### Is there a keyboard shortcut?
 
