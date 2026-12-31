@@ -65,11 +65,21 @@ RSpec.describe 'Model declarations' do
     'validates :name, length: { maximum: MAX }', 'validates :name, length: { maximum: MAX }; MAX = 2',
     'validates :total, inclusion: { in: 0..maximum }', 'validates :total, inclusion: { in: Other::LIMIT }',
     'validates :name, length: { maximum: maximum_length }', 'has_many :items, **options',
-    'scope :paid, method(:paid_orders)', 'scope :paid, -> { all }; def self.paid = nil',
-    'delegate :total, to: :cart', 'delegate :email, to: :customer, prefix: true; def customer_email = nil',
-    'delegate :tax, to: :class; def self.tax = 1', 'before_action :load', 'def self.validate = nil; validate :check'
+    'scope :paid, method(:paid_orders)', 'before_action :load', 'acts_as_list scope: :cart', 'self.per_page = 10'
   ].each do |declaration|
-    it "leaves #{declaration} to Rails" do
+    it "patches next to #{declaration} until it changes" do
+      before = parse(declaration)
+      expect(parse("#{declaration}; def tax = 2").changes_from(before).map(&:name)).to eq([:tax])
+      expect { parse('').changes_from(before) }.to raise_error(Incrementally::Unsupported)
+    end
+  end
+
+  [
+    'scope :paid, -> { all }; def self.paid = nil', 'delegate :total, to: :cart',
+    'delegate :email, to: :customer, prefix: true; def customer_email = nil',
+    'delegate :tax, to: :class; def self.tax = 1', 'def self.validate = nil; validate :check'
+  ].each do |declaration|
+    it "reloads when a method competes with #{declaration}" do
       expect { parse(declaration) }.to raise_error(Incrementally::Unsupported)
     end
   end
@@ -78,24 +88,6 @@ RSpec.describe 'Model declarations' do
     source = 'MAX = 100; validates :total, numericality: { less_than: MAX }'
 
     expect { parse(source.sub('100', '200')).changes_from(parse(source)) }.to raise_error(Incrementally::Unsupported, /MAX changed/)
-  end
-
-  it 'rejects callbacks registered by an override' do
-    model.define_singleton_method(:before_save) { |&block| block.call }
-
-    expect { parse('before_save { calculate_tax }') }.to raise_error(Incrementally::Unsupported, /before_save/)
-  end
-
-  it 'rejects a model that overrides a Rails declaration' do
-    model.define_singleton_method(:validates) { |name| name }
-
-    expect { parse('validates :total, presence: true') }.to raise_error(Incrementally::Unsupported, /validates/)
-  end
-
-  it 'rejects unrelated classes with lookalike declarations' do
-    other = Class.new { def self.validates(*) = nil }
-
-    expect { parse('validates :total, presence: true', target: other) }.to raise_error(Incrementally::Unsupported)
   end
 
   it 'rejects a custom hook on an Active Record model' do

@@ -50,17 +50,9 @@ module Incrementally
       patch_reloader = build_patch_reloader
       controls = Controls.new(@app.root)
 
-      @app.reloader.to_run(:around, prepend: true) do |_, run|
-        run.call
-        controls.complete
-      rescue StandardError, ScriptError
-        watcher.invalidate
-        raise
-      end
-
-      @app.reloader.check = ReloadCheck.new(reloaders: @app.reloaders, code_reloader: reloader, controls: controls) do
-        patch_reloader.prepare!
-      end
+      @app.reloader.check = ReloadCheck.new(
+        reloaders: @app.reloaders, code_reloader: reloader, controls: controls, reloader: @app.reloader
+      ) { patch_reloader.prepare! }
 
       if @app.config.incrementally.eager_reload
         watcher.eager_reload = EagerReload.new(@app, controls, watcher)

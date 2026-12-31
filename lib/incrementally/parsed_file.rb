@@ -12,6 +12,8 @@ module Incrementally
 
       result = Prism.parse_lex(source)
       program, tokens = result.value
+      @source = source
+      @comments = result.comments
       @statements = program.statements
 
       check_header(result, tokens)
@@ -32,6 +34,25 @@ module Incrementally
         when :HEREDOC_END
           @heredocs << starts.pop.join(token.location)
         end
+      end
+    end
+
+    def same_code?(other)
+      directive == other.directive && code == other.code
+    end
+
+    protected
+
+    def code
+      @code ||= begin
+        position = 0
+        kept = @comments.map(&:location).sort_by(&:start_offset).map do |location|
+          before = @source.byteslice(position...location.start_offset)
+          position = location.end_offset
+          "#{before.sub(/[ \t]+\z/, '')}#{"\n" * location.slice.count("\n")}"
+        end
+
+        "#{kept.join}#{@source.byteslice(position..)}".rstrip
       end
     end
 

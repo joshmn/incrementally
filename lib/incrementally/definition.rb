@@ -56,6 +56,10 @@ module Incrementally
       other && code == other.code && line == other.line && context == other.context
     end
 
+    def moved_from?(other)
+      !other.nil? && code == other.code && context == other.context && visibility == other.visibility
+    end
+
     def state_line
       @class_state_access.location.start_line
     end

@@ -154,6 +154,18 @@ while (line = $stdin.gets)
         check: Rails.application.reloader.check.is_a?(Incrementally::ReloadCheck)
       ))
       next
+    when 'together'
+      threads = Array.new(4) { Thread.new { JSON.parse(client.get('/label').body).fetch('currency') } }
+      puts(JSON.generate(bodies: threads.map(&:value), unloads: unloads, patches: patches))
+      next
+    when 'inside'
+      bodies = []
+      Rails.application.reloader.wrap do
+        thread = Thread.new { JSON.parse(client.get('/label').body).fetch('currency') }
+        bodies << ActiveSupport::Dependencies.interlock.permit_concurrent_loads { thread.value }
+      end
+      puts(JSON.generate(bodies: bodies, unloads: unloads))
+      next
     when 'reload!'
       Rails.application.reloader.reload!
       line = '/label'

@@ -189,6 +189,57 @@ check(:changed_callback, 'module Validated; extend ActiveSupport::Concern',
 check(:singleton_model, 'class Bundle < ActiveRecord::Base', 'class << self; def cost = 5; end',
       'class << self; def cost = 7; def total = cost * 2; end') { |edited| edited ? Bundle.total : Bundle.cost }
 
+page = 'def show = render(inline: "<%= fee %>")'
+visit = lambda do |controller, action = :show|
+  controller.action(action).call(Rack::MockRequest.env_for('/')).last.each.to_a.join
+end
+check(:helper_method, "class FeesController < ActionController::Base; helper_method :fee; #{page}", 'def fee = 1', 'def fee = 2') { visit.call(FeesController) }
+check(:helper_concern, 'module HasFee; extend ActiveSupport::Concern; included { helper_method :fee; before_action :load, only: :show }',
+      'def fee = @loaded; def load = @loaded = 1', 'def fee = @loaded; def load = @loaded = 2',
+      RatesController: "class RatesController < ActionController::Base; include HasFee; #{page}; end") { visit.call(RatesController) }
+check(:block_callback, "class TollsController < ActionController::Base; before_action { @toll = amount }; def show = render(plain: @toll)",
+      'def amount = 1', 'def amount = 2') { visit.call(TollsController) }
+check(:rescue_block, 'class GatesController < ActionController::Base; rescue_from(ArgumentError) { render(plain: reason) }; def show = raise(ArgumentError)',
+      'def reason = "a"', 'def reason = "b"') { visit.call(GatesController) }
+check(:constant_cache, 'class Tariff; RATES = {}; def self.rate = RATES[:a] ||= base', 'def self.base = 1', 'def self.base = 2') { Tariff.rate }
+check(:constant_store, 'class Surcharge; RATES = {}; def rate; RATES[:a] = base unless RATES[:a]; RATES[:a]; end', 'def base = 1', 'def base = 2') { Surcharge.new.rate }
+check(:class_cache, 'class Levy; def self.rate; value = base; @rate ||= value; end', 'def self.base = 1', 'def self.base = 2') { Levy.rate }
+check(:beside_class_state, 'class Duty; def self.rate = @rate ||= 5', 'def total = 1', 'def total = 2') { [Duty.rate, Duty.new.total] }
+check(:macro, 'class Widget', 'def self.sized(value) = define_method(:size) { value }', 'def self.sized(value) = define_method(:size) { value * 2 }',
+      Gadget: 'class Gadget < Widget; sized 4; end') { Gadget.new.size }
+check(:concern_macro, 'module Sized; extend ActiveSupport::Concern', 'class_methods do; def sized(value) = define_method(:size) { value }; end',
+      'class_methods do; def sized(value) = define_method(:size) { value * 2 }; end',
+      Crate: 'class Crate; include Sized; sized 4; end') { Crate.new.size }
+check(:included_macro, 'module Weighted; extend ActiveSupport::Concern', 'class_methods do; def weighted = define_method(:weight) { 1 }; end',
+      'class_methods do; def weighted = define_method(:weight) { 2 }; end',
+      Heavy: 'module Heavy; extend ActiveSupport::Concern; include Weighted; included { weighted }; end',
+      Anvil: 'class Anvil; include Heavy; end') { Anvil.new.weight }
+check(:validation_limit, 'class Memo < ActiveRecord::Base; self.table_name = "parcels"; def self.limit = LIMIT; LIMIT = 9',
+      'def note = 1', 'def note = 2') { Memo.new.note }
+check(:computed_option, 'class Label < ActiveRecord::Base; self.table_name = "parcels"', 'def self.max = 1; validates :title, length: { maximum: max }',
+      'def self.max = 5; validates :title, length: { maximum: max }') { Label.new(title: 'abc').valid? }
+check(:struct, 'class Report; Row = Struct.new(:fee) { def double = fee * 2 }; NAMES = %w[a b]', 'def total = Row.new(1).double', 'def total = Row.new(4).double') { Report.new.total }
+check(:nested_class, 'class Parser; class Failure < StandardError; end; Token = Data.define(:value)', 'def parse = Token.new(value: 1).value',
+      'def parse = Token.new(value: 2).value') { Parser.new.parse }
+check(:private_def, 'class Vault; def open = code', 'private def code = 1', 'private def code = 2') { [Vault.new.open, Vault.new.respond_to?(:code)] }
+check(:module_function, 'module Rounding; module_function', 'def round = 1', 'def round = 2') { Rounding.round }
+check(:self_alias, 'class Fare', 'def cost = 1; alias price cost', 'def cost = 2; alias price cost') { [Fare.new.cost, Fare.new.price] }
+check(:beside_alias, 'class Pay; def cost = 1; alias price cost', 'def tip = 1', 'def tip = 2') { [Pay.new.price, Pay.new.tip] }
+check(:wrapped, 'class Slow; def self.wrap(name) = instance_method(name).then { |old| define_method(name) { old.bind_call(self) + 10 } }',
+      'def cost = 1; wrap :cost', 'def cost = 2; wrap :cost') { Slow.new.cost }
+check(:stashed, 'class Bell; HOOKS = []; def self.hook(name) = HOOKS << instance_method(name)', 'def ring = 1; hook :ring', 'def ring = 2; hook :ring') { Bell::HOOKS.last.bind_call(Bell.new) }
+check(:stashed_elsewhere, 'class Chime < Clock', 'def ring = 1; hook :ring', 'def ring = 2; hook :ring',
+      Clock: 'class Clock; def self.hook(name) = (@hook = instance_method(name)); def self.run = @hook.bind_call(new); end') { Chime.run }
+check(:prepended, 'class Desk; prepend(Module.new { def cost = super + 10 })', 'def cost = 1', 'def cost = 2') { Desk.new.cost }
+check(:form, 'class SignupForm; include ActiveModel::Model; include ActiveModel::Attributes; attribute :age, :integer; validate :old',
+      'def old = nil', 'def old = errors.add(:age, :invalid)') { SignupForm.new(age: '4').valid? }
+check(:loop_methods, 'class Shades; %i[red blue].each { |name| define_method(name) { tone } }', 'def tone = 1', 'def tone = 2') { Shades.new.red }
+check(:constant_lambda, 'class Rule; CHECK = ->(rule) { rule.limit }', 'def limit = 1', 'def limit = 2') { Rule::CHECK.call(Rule.new) }
+check(:constant_map, 'class Grid; def self.cell = 1; CELLS = [1, 2].map { |n| n * cell }', 'def self.other = 1', 'def self.other = 2') { [Grid::CELLS, Grid.other] }
+check(:constant_map_source, 'class Tile', 'def self.cell = 1; CELLS = [1, 2].map { |n| n * cell }', 'def self.cell = 5; CELLS = [1, 2].map { |n| n * cell }') { Tile::CELLS }
+check(:conditional, 'class Mode; if name; FAST = true; end', 'def speed = 1', 'def speed = 2') { [Mode::FAST, Mode.new.speed] }
+check(:open_singleton, 'class Hub; class << self; attr_accessor :port; def host = 1; end', 'def link = 1', 'def link = 2') { [Hub.host, Hub.new.link] }
+
 FrameworkApp.initialize!
 db = ActiveRecord::Base.connection
 %w[parcels receipts orders tickets passes customers suppliers tasks new_bins old_bins vehicles invoices depots boxes warehouses items].each do |table|

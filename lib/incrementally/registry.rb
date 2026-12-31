@@ -24,7 +24,7 @@ module Incrementally
 
     def clear
       @loaded.clear
-      @captures = Captures.new
+      @captures.clear
     end
 
     def modified_paths
@@ -43,6 +43,8 @@ module Incrementally
         end
 
         raise Unsupported, 'Outside the configured Ruby paths' unless path.start_with?(*@roots) && path.end_with?('.rb')
+
+        next [] if !@loaded.key?(path) && Autoload.pending?(@loader, path)
 
         previous = @loaded.fetch(path) { raise Unsupported, 'No loaded definition was recorded for this file' }
         current = LoadedFile.new(target: previous.target, path: path)
@@ -83,9 +85,18 @@ module Incrementally
     end
 
     def plan(target:, path:, previous:, current:)
-      after = Source.new(current, target: target, loaded: @loaded)
+      edited = ParsedFile.new(current)
       begin
-        before = Source.new(previous, target: target, loaded: @loaded)
+        original = ParsedFile.new(previous)
+      rescue Unsupported => error
+        raise error.at(previous: true)
+      end
+
+      return [] if edited.same_code?(original)
+
+      after = Source.new(edited, target: target, loaded: @loaded)
+      begin
+        before = Source.new(original, target: target, loaded: @loaded)
       rescue Unsupported => error
         raise error.at(previous: true)
       end
@@ -100,14 +111,9 @@ module Incrementally
       raise Unsupported, 'The loaded constant no longer matches the file' unless scope.equal?(target) && target.name == after.names.join('::')
 
       changes.map do |definition|
-        patch = Patch.new(
-          target: target,
-          path: path,
-          source: after,
-          definition: definition,
-          previous: before.definitions[definition.key]
-        )
-        @captures.check!(patch, before)
+        original = before.definitions[definition.key]
+        patch = Patch.new(target: target, path: path, source: after, definition: definition, previous: original)
+        @captures.check!(patch, before) unless definition.moved_from?(original)
         patch
       end
     end

@@ -17,9 +17,11 @@ RSpec.describe 'Rails framework caches after an edit' do
     reference = exercise('rails')
     candidate = exercise('incremental')
     fallback = %w[scope table table_helper external_table type model_name prefix sti current subscriber alias cached_result
-                  channel changed_callback unsafe_setup singleton_other table_assignment stored_fee]
+                  channel changed_callback singleton_other table_assignment stored_fee constant_cache constant_store
+                  class_cache macro concern_macro included_macro computed_option module_function self_alias wrapped
+                  stashed stashed_elsewhere prepended constant_map_source]
 
-    expect(reference.size).to eq(41)
+    expect(reference.size).to eq(71)
     expect(candidate.keys).to eq(reference.keys)
     reference.each do |name, (before, after, events)|
       aggregate_failures(name) do

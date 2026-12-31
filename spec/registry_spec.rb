@@ -49,6 +49,51 @@ RSpec.describe Incrementally::Registry do
     expect(Quote.new.amount).to eq(['20', frozen])
   end
 
+  it 'skips a comment edit in a file it cannot patch and keeps rejecting code edits there' do
+    file = register(name: :Quote, code: <<~CODE)
+      class Quote
+        def self.amount = @amount ||= 10 # old
+      end
+    CODE
+    change(file, from: 'old', to: 'new')
+
+    expect(@registry.update([file])).to be_empty
+    expect(@registry.modified_paths).to be_empty
+
+    change(file)
+    expect { @registry.update([file]) }.to raise_error(Incrementally::Unsupported)
+  end
+
+  it 'leaves a method alone when only its comment changed and patches the next edit' do
+    file = register(name: :Quote, code: "class Quote\n  def amount\n    10 # old\n  end\nend")
+    original = Quote.instance_method(:amount)
+    change(file, from: 'old', to: 'new')
+
+    expect(@registry.update([file])).to be_empty
+    expect(Quote.instance_method(:amount)).to eq(original)
+
+    change(file)
+    expect(@registry.update([file])).to eq([:amount])
+    expect(Quote.new.amount).to eq(20)
+  end
+
+  it 'moves methods when a new comment shifts them and rejects the shift in a file it cannot patch' do
+    file = register(name: :Quote, code: "class Quote\n  def amount = 10\nend")
+    other = register(name: :PriceTag, code: "module PriceTag\n  module_function\n  def label = 10\nend")
+    change(file, from: 'class Quote', to: "# new\nclass Quote")
+    change(other, from: 'module PriceTag', to: "# new\nmodule PriceTag")
+
+    expect(@registry.update([file])).to eq([:amount])
+    expect(Quote.instance_method(:amount).source_location).to eq([file, 3])
+    expect { @registry.update([other]) }.to raise_error(Incrementally::Unsupported)
+  end
+
+  it 'still respects the opt-out when only a comment changed' do
+    file = register(name: :Quote, code: 'class Quote; end # old')
+    change(file, from: 'class', to: "# incrementally: off\nclass")
+    expect { @registry.update([file]) }.to raise_error(Incrementally::OptedOut)
+  end
+
   it 'leaves a saved Method alone while an existing caller picks up the new definition' do
     file = register(name: :Quote, code: 'class Quote; def amount = 10; end')
     quote = Quote.new
@@ -181,11 +226,11 @@ RSpec.describe Incrementally::Registry do
     expect(Quote.ancestors.count(PriceTag)).to eq(1)
   end
 
-  it 'refuses to guess what a mixin did when its source was not recorded' do
+  it 'patches a class that includes a module it has no source for' do
     Object.const_set(:PriceTag, Module.new)
     file = register(name: :Quote, code: 'class Quote; include PriceTag; def total = 10; end')
     change(file)
-    expect { @registry.update([file]) }.to raise_error(Incrementally::Unsupported, /No loaded source/)
+    expect(@registry.update([file])).to eq([:total])
   end
 
   it 'rejects a different signature even when the file and line still match' do

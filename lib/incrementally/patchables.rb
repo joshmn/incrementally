@@ -2,7 +2,6 @@
 
 require 'incrementally/patchables/declaration'
 require 'incrementally/patchables/singleton_class'
-require 'incrementally/patchables/mixin'
 require 'incrementally/patchables/concern'
 require 'incrementally/patchables/delegation'
 require 'incrementally/patchables/controller'
@@ -13,7 +12,7 @@ require 'incrementally/patchables/subscriber'
 
 module Incrementally
   module Patchables
-    RULES = [SingletonClass, Mixin, Concern, Delegation, Controller, Model, AttributeType, Channel, Subscriber].freeze
+    RULES = [SingletonClass, Concern, Delegation, Controller, Model, AttributeType, Channel, Subscriber].freeze
     DECLARATIONS = RULES.select { |rule| rule.respond_to?(:handles?) }.freeze
     HOOKS = RULES.select { |rule| rule.respond_to?(:ordinary_hook?) }.freeze
     OVERRIDES = RULES.select { |rule| rule.respond_to?(:check_overrides!) }.freeze

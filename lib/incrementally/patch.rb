@@ -11,6 +11,7 @@ module Incrementally
 
     def initialize(target:, path:, source:, definition:, previous:)
       target = target.const_get(:ClassMethods, false) if definition.concern_method?
+      @host = target
       @owner = definition.owner(target)
       @name = definition.name
       @label = "#{target.name}#{@owner.equal?(target) ? '#' : '.'}#{name}"
@@ -30,7 +31,7 @@ module Incrementally
         @original = @owner.instance_method(name)
         raise Unsupported, "#{label} has a different owner" unless @original.owner.equal?(@owner)
         raise Unsupported, "#{label} has an alias that would keep the old method" if aliased?
-        raise Unsupported, "#{label} was redefined elsewhere" unless @original.source_location == [path, previous.line]
+        raise Unsupported, "#{label} was redefined elsewhere" unless @original.source_location == [path, previous.line] && written_with_def?
         raise Unsupported, "#{label} has a different signature in memory" unless @original.parameters == previous.signature
 
         @visibility = visibility
@@ -56,6 +57,12 @@ module Incrementally
       return false if @owner.is_a?(Class) && !@owner.singleton_class?
 
       INHERITS.bind_call(SINGLETON.bind_call(host), @owner)
+    end
+
+    def mixes_in?(mod)
+      return false if mod.is_a?(Class)
+
+      INHERITS.bind_call(@host, mod) || INHERITS.bind_call(SINGLETON.bind_call(@host), mod)
     end
 
     def apply
@@ -94,6 +101,13 @@ module Incrementally
 
     def defined_here?
       @owner.instance_methods(false).include?(name) || @owner.private_instance_methods(false).include?(name)
+    end
+
+    def written_with_def?
+      return true unless defined?(RubyVM::InstructionSequence)
+
+      code = RubyVM::InstructionSequence.of(@original)
+      code.nil? || code.base_label == name.name
     end
 
     def visibility

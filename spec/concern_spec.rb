@@ -82,10 +82,16 @@ RSpec.describe 'Active Support concerns' do
     expect(parse('extend(::ActiveSupport::Concern); def fee = 1').definitions.keys).to eq([[false, :fee]])
   end
 
-  it 'checks both versions for setup called by a host' do
+  it 'reloads when a host already ran the edited class method' do
     load_concern('class_methods do; def configure = before_action(:verify); end')
+    path = File.join(File.dirname(@file), 'host.rb')
+    File.write(path, 'class PostageHost; def self.before_action(*) = nil; include Postage; configure; end')
+    load(path)
+    registry.record(target: PostageHost, path: path)
 
-    expect { edit('before_action(:verify)', 'nil') }.to raise_error(Incrementally::Unsupported, /before_action/)
+    expect { edit('before_action(:verify)', 'nil') }.to raise_error(Incrementally::Unsupported, /configure/)
+  ensure
+    Object.send(:remove_const, :PostageHost) if Object.const_defined?(:PostageHost, false)
   end
 
   it 'restores class methods and removes additions when a later patch fails' do
@@ -109,12 +115,6 @@ RSpec.describe 'Active Support concerns' do
     load_concern('class_methods do; def fee = @fee ||= 10; end')
 
     expect { edit('10', '20') }.to raise_error(Incrementally::ClassState)
-  end
-
-  it 'rejects a module that only looks like an Active Support concern' do
-    expect do
-      Incrementally::Source.new('module Postage; extend ActiveSupport::Concern; end', target: Module.new)
-    end.to raise_error(Incrementally::Unsupported)
   end
 
   it 'rejects an overridden class_methods macro' do
@@ -141,9 +141,11 @@ RSpec.describe 'Active Support concerns' do
     'extend ActiveSupport::Concern; class_methods { def setup = self.define_method(:fee) { 10 } }',
     'extend ActiveSupport::Concern; module Other; def fee = 1; end'
   ].each do |body|
-    it "leaves #{body} to Rails" do
+    it "patches next to #{body} until it changes" do
       target.const_set(:ClassMethods, Module.new)
-      expect { parse(body) }.to raise_error(Incrementally::Unsupported)
+      before = parse(body)
+      expect(parse("#{body}; def tax = 2").changes_from(before).map(&:name)).to eq([:tax])
+      expect { parse('def other = 1').changes_from(before) }.to raise_error(Incrementally::Unsupported)
     end
   end
 end

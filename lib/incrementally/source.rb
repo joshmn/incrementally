@@ -4,8 +4,8 @@ module Incrementally
   class Source
     attr_reader :names, :definitions, :structure, :headers, :directive
 
-    def initialize(text, target: nil, loaded: nil)
-      file = ParsedFile.new(text)
+    def initialize(file, target: nil, loaded: nil)
+      file = ParsedFile.new(file) unless file.is_a?(ParsedFile)
       @directive = file.directive
       @heredocs = file.heredocs
       @target = target
@@ -19,10 +19,7 @@ module Incrementally
       @visibility = :public
 
       parse_scope(file.statements)
-      if @heredocs.any?
-        raise Unsupported.new('The heredoc extends outside a method definition', line: @heredocs.first.start_line)
-      end
-
+      @heredocs.each { |location| structure.record_text(:heredoc, location) }
       @declarations.check!(definitions) if @declarations
       raise Unsupported, 'An accessor and a method have the same name' if @accessors.any? { |name| definitions.key?([false, name]) }
     end
@@ -46,11 +43,10 @@ module Incrementally
         definition unless definition.same_as?(previous.definitions[key])
       end
 
-      if changes.any?
-        check_class_state!
-        previous.check_class_state!(previous: true)
-        Patchables.check_overrides!(@target, definitions)
-      end
+      edited = changes.reject { |definition| definition.moved_from?(previous.definitions[definition.key]) }
+      check_class_state!(edited)
+      previous.check_class_state!(previous.definitions.values_at(*edited.map(&:key)).compact, previous: true)
+      Patchables.check_overrides!(@target, edited.to_h { |definition| [definition.key, definition] })
 
       changes
     end
@@ -73,8 +69,8 @@ module Incrementally
 
     protected
 
-    def check_class_state!(previous: false)
-      method = definitions.each_value.find(&:class_state?)
+    def check_class_state!(methods, previous: false)
+      method = methods.find(&:class_state?)
       return unless method
 
       raise ClassState.new("#{method.name} accesses state that may survive the edit", line: method.state_line).at(previous: previous)
@@ -103,9 +99,17 @@ module Incrementally
       raise Unsupported, 'Unsupported class or module body' unless node.body.is_a?(Prism::StatementsNode)
 
       nested = node.body.body.first
-      return parse_scope(node.body) if nested.is_a?(Prism::ModuleNode) || nested.is_a?(Prism::ClassNode)
+      if (nested.is_a?(Prism::ModuleNode) || nested.is_a?(Prism::ClassNode)) && !complete?(node.body)
+        return parse_scope(node.body)
+      end
 
       node.body.body.each { |item| parse_member(item) }
+    end
+
+    def complete?(body)
+      return @target.name == names.join('::') if @target
+
+      !body.body.one?
     end
 
     def constant_names(node)
@@ -122,17 +126,14 @@ module Incrementally
       when Prism::DefNode
         record_method(item, visibility: @visibility)
       when Prism::ModuleNode, Prism::SingletonClassNode
-        parse_declaration(item)
+        settle(item) { parse_declaration(item) }
       when Prism::CallNode
         parse_call(item)
       when Prism::ConstantWriteNode
-        raise Unsupported, "#{item.name} is not a known immutable value" unless immutable?(item.value)
-
-        @constants << item.name
+        @constants << item.name if immutable?(item.value)
         structure.record(item, :constant, item.name, item.slice)
       else
-        kind = item.type.to_s.delete_suffix('_node').tr('_', ' ')
-        raise Unsupported, "Unsupported #{kind} in the class or module body"
+        settle(item)
       end
     rescue Unsupported => error
       raise error.at(line: item.location.start_line, detail: 'Unsupported method definition')
@@ -157,37 +158,55 @@ module Incrementally
     end
 
     def parse_call(item)
-      raise Unsupported if item.receiver
-
-      if %i[private protected public].include?(item.name) && !item.arguments && !item.block
-        @visibility = item.name
-        return
+      if item.name == :module_function
+        raise Unsupported.new('module_function keeps a copy of each method', line: item.location.start_line)
       end
 
-      if %i[attr_reader attr_writer attr_accessor].include?(item.name)
-        raise Unsupported if item.block || !item.arguments&.arguments&.all?(Prism::SymbolNode)
-
-        item.arguments.arguments.each do |argument|
-          name = argument.unescaped
-          @accessors << name.to_sym unless item.name == :attr_writer
-          @accessors << "#{name}=".to_sym unless item.name == :attr_reader
+      if !item.receiver && !item.block && %i[private protected public].include?(item.name)
+        unless item.arguments
+          @visibility = item.name
+          return
         end
 
-        structure.record(item, :call, item.name, @visibility, item.slice)
-      else
-        parse_declaration(item)
-      end
-    rescue Unsupported => error
-      detail = case item.name
-      when :include, :extend, :prepend
-        "#{item.name} can change method lookup or retain an old method"
-      when :alias_method
-        'alias_method can retain the previous implementation'
-      else
-        "Cannot patch files that call #{item.name} at class level"
+        if (item.arguments.arguments in [Prism::DefNode[receiver: nil] => method])
+          return record_method(method, visibility: item.name)
+        end
       end
 
-      raise error.at(detail: detail)
+      if !item.receiver && %i[attr_reader attr_writer attr_accessor].include?(item.name)
+        parse_accessors(item)
+      elsif item.receiver
+        settle(item)
+      else
+        settle(item) { parse_declaration(item) }
+      end
+    end
+
+    def parse_accessors(item)
+      arguments = item.arguments&.arguments || []
+
+      arguments.grep(Prism::SymbolNode).each do |argument|
+        name = argument.unescaped
+        @accessors << name.to_sym unless item.name == :attr_writer
+        @accessors << "#{name}=".to_sym unless item.name == :attr_reader
+      end
+
+      structure.record(item, :call, item.name, @visibility, item.slice)
+    end
+
+    def settle(item)
+      recorded = definitions.dup
+      yield if block_given?
+      return if block_given?
+
+      structure.record(item, :call, label(item), @visibility, item.slice)
+    rescue Unsupported
+      @definitions = recorded
+      structure.record(item, :call, label(item), @visibility, item.slice)
+    end
+
+    def label(item)
+      item.respond_to?(:name) ? item.name : item.type.to_s.delete_suffix('_node').tr('_', ' ')
     end
 
     def immutable?(node, frozen: false)

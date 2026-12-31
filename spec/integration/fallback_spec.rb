@@ -129,7 +129,7 @@ RSpec.describe 'Explaining a full reload' do
       expect([initial, app.request, app.request]).to match([
         include('body' => [10, 10]),
         include('body' => [250, 250], 'unloads' => 1, 'patches' => [],
-                'logs' => [include("#{controller}:2", 'extend')]),
+                'logs' => [include('extras/published_price.rb:3', 'LabelsController#price')]),
         include('body' => [250, 250], 'unloads' => 1, 'notifications' => [])
       ])
     end

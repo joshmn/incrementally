@@ -33,6 +33,10 @@ module Incrementally
       File.file?(@once)
     end
 
+    def changed?
+      requested? || disabled? != @disabled
+    end
+
     def reason(changed)
       was_disabled = @disabled
       @disabled = disabled?

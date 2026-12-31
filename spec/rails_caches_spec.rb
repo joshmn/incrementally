@@ -32,7 +32,7 @@ RSpec.describe 'Methods Rails caches' do
   %i[table_name table_name_prefix table_name_suffix inheritance_column model_name].each do |method|
     it "reloads when a helper behind #{method} changes" do
       register("class Shipping < ActiveRecord::Base; def self.#{method} = source; def self.source = 'old'; end")
-      expect { edit('old', 'new') }.to raise_error(Incrementally::Unsupported, /#{method}/)
+      expect { edit('old', 'new') }.to raise_error(Incrementally::Unsupported, /source/)
       expect(Shipping.source).to eq('old')
     end
   end

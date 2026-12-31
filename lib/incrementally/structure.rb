@@ -14,6 +14,11 @@ module Incrementally
       lines << node.location.start_line
     end
 
+    def record_text(kind, location)
+      entries << [kind, 'heredoc', location.slice]
+      lines << location.start_line
+    end
+
     def check!(previous)
       return if entries == previous.entries
 

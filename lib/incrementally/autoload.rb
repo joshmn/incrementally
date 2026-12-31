@@ -20,6 +20,27 @@ module Incrementally
         end
       end
 
+      def pending?(loader, path)
+        return false unless loader.respond_to?(:cpath_expected_at)
+
+        name = loader.cpath_expected_at(path)
+        return false unless name
+
+        parts = name.split('::')
+        constant = parts.pop
+        parent = parts.reduce(Object) do |scope, part|
+          return false unless scope.is_a?(Module)
+          return true if scope.autoload?(part, false)
+          return false unless scope.const_defined?(part, false)
+
+          scope.const_get(part, false)
+        end
+
+        parent.is_a?(Module) && parent.autoload?(constant, false) == path
+      rescue Zeitwerk::Error
+        false
+      end
+
       private
 
       def missing?(name)

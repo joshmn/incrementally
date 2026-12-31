@@ -79,7 +79,7 @@ Incrementally can [register `ShippingZone` with Zeitwerk](INTERNALS.md#how-about
 
 Funny enough, you can add a whole class and still need a full reload to [change one constant](INTERNALS.md#when-does-rails-take-over).
 
-Does `belongs_to :order` mean you can't patch a method on that model? Nope. Did you just change the `belongs_to`? [Rails gets that one.](INTERNALS.md#what-about-active-record)
+Does `belongs_to :order` mean you can't patch a method on that model? Nope. `helper_method`, `include` or `RATES = {}`? Also nope. Did you just change the `belongs_to`? [Rails gets that one.](INTERNALS.md#what-about-active-record)
 
 Same goes for changing a validation, renaming a class or deleting a file. Save any of those along with your method and [Rails reloads the whole thing once](LIMITATIONS.md#why-did-the-whole-app-reload-for-a-one-line-change).
 
@@ -107,7 +107,7 @@ The cart calls `free?` every time. Checkout looked it up once when the class loa
 
 Incrementally can [spot `ShippingCalculator.method(:free?)`](LIMITATIONS.md#it-says-patched-why-does-checkout-still-charge-for-shipping). Good luck figuring out which method `calculator.method(rule_name)` saved.
 
-* About those four seconds in GitLab. Only [26 of the 365 models in that sample](benchmark/real-apps.md#how-many-other-models-would-that-work-on) passed the source checks. Four seconds is a whole lot less interesting if you spend all day working on one of the other 339.
+* Those benchmarks are from before 0.3.0. Back then only [26 of the 365 GitLab models in that sample](benchmark/real-apps.md#how-many-other-models-would-that-work-on) passed the source checks. The checks are a lot looser now. I haven't run them on GitLab again.
 * [Maybe's sign-in page got slower.](benchmark/real-apps.md#what-happened-to-the-sign-in-page) You waited for Incrementally to check the edit and then for Rails to reload the app anyway.
 * Incrementally runs `to_prepare` after a patch. If you append something to an array there and empty it when Rails unloads the class, [guess which part just got skipped](INTERNALS.md#what-about-to_prepare).
 

@@ -3,10 +3,8 @@
 module Incrementally
   module Patchables
     class Concern < Declaration
-      HOOKS = %i[included prepended append_features prepend_features class_methods extended extend_object].freeze
-
       def self.handles?(target, node)
-        target.instance_of?(Module) && (node.is_a?(Prism::ModuleNode) || %i[extend class_methods included].include?(node.name))
+        target.instance_of?(Module) && (node.is_a?(Prism::ModuleNode) || %i[extend class_methods].include?(node.name))
       end
 
       def record(node, &block)
@@ -20,31 +18,10 @@ module Incrementally
 
         raise Unsupported, 'Expected a loaded concern' unless @extended
 
-        if node.is_a?(Prism::CallNode) && node.name == :included
-          check_included!(node)
-          return [:included, node.slice]
-        end
-
         kind, statements = class_methods_body(node)
         check_owner!
         each_method(statements, kind, &block)
         [:class_methods, node.type]
-      end
-
-      def check!(definitions)
-        if HOOKS.any? { |name| definitions.key?([true, name]) }
-          raise Unsupported, 'The concern defines its own inclusion hook'
-        end
-
-        definitions.each_value do |definition|
-          next unless definition.concern_method?
-
-          definition.host_calls.each do |name, line|
-            next if definitions.key?([:class_methods, name])
-
-            raise Unsupported.new("#{name} could run setup on the class that uses this concern", line: line)
-          end
-        end
       end
 
       private
@@ -62,29 +39,6 @@ module Incrementally
         end
       rescue Prism::ConstantPathNode::DynamicPartsInConstantPathError
         raise Unsupported, 'The extended module name is dynamic'
-      end
-
-      def check_included!(node)
-        unless @loaded && @target.method(:included).owner == ActiveSupport::Concern &&
-            (node in Prism::CallNode[arguments: nil, block: Prism::BlockNode[parameters: nil, body: Prism::StatementsNode => body]])
-          raise Unsupported, 'Cannot verify the included block'
-        end
-
-        hosts = @loaded.each_value.map(&:target).select { |host| host.is_a?(Class) && host < @target }
-        raise Unsupported, 'No loaded class includes this concern' if hosts.empty?
-
-        body.body.each do |call|
-          unless call.is_a?(Prism::CallNode) && !call.receiver && !call.block &&
-              (Controller::ACTION_CALLBACKS.include?(call.name) || %i[validate before_save after_save before_create after_create after_commit].include?(call.name)) &&
-              call.arguments&.arguments&.all?(Prism::SymbolNode)
-            raise Unsupported.new('Expected a callback with literal method names', line: call.location.start_line)
-          end
-
-          hosts.each do |host|
-            rule = Controller::ACTION_CALLBACKS.include?(call.name) ? Controller : Model
-            rule.new(host, []).record(call)
-          end
-        end
       end
 
       def class_methods_body(node)

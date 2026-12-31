@@ -29,15 +29,39 @@ RSpec.describe Incrementally::Source do
     expect(changes(source, source.sub('rate: TAX', 'rate: 1'))).to eq([:total])
   end
 
+  it 'rejects a singleton method defined twice' do
+    code = 'class Order; class << self; def tax = 1; end; def self.tax = 2; end'
+    expect { described_class.new(code) }.to raise_error(Incrementally::Unsupported)
+  end
+
   [
-    'class << other; def tax = 1; end',
-    'class << self; attr_reader :tax; end',
-    'class << self; def self.tax = 1; end',
-    'class << self; def tax = 1; end; def self.tax = 2'
+    'class << other; def tax = 1; end', 'class << self; attr_reader :tax; end', 'class << self; def self.tax = 1; end',
+    'class Failure < StandardError; end', 'if fast?; MODE = 1; end', '[1, 2].each { |n| add(n) }', 'Registry.add(self)',
+    'alias subtotal total', 'alias_method :subtotal, :total', 'include Accounting', 'prepend Logger',
+    'validates :amount, presence: true', 'has_many :items', 'define_method(:dynamic) { 1 }', 'DEFAULT = Pricing.price',
+    'SAVED = instance_method(:total)', 'class << self; end', 'private :total', 'TABLE = {}', "CODE = 'USD'",
+    '[[]].freeze', 'Row = Struct.new(:fee) { def double = fee * 2 }', "LABEL = <<~TEXT\n  old\nTEXT\n"
   ].each do |body|
-    it "rejects #{body}" do
-      expect { described_class.new("class Order; #{body}; end") }.to raise_error(Incrementally::Unsupported)
+    it "patches next to #{body.lines.first.strip} until it changes" do
+      code = "class Order; def total = 1; #{body}\nend"
+      expect(changes(code, code.sub('total = 1', 'total = 5'))).to eq([:total])
+      expect { changes(code, 'class Order; def total = 1; end') }.to raise_error(Incrementally::Unsupported)
     end
+  end
+
+  it 'reads a method declared private in place' do
+    code = 'class Order; private def total = 1; end'
+    expect(changes(code, code.sub('1', '2'))).to eq([:total])
+    expect { changes(code, code.sub('private ', '')) }.to raise_error(Incrementally::Unsupported, /visibility/)
+  end
+
+  it 'leaves module_function to Rails' do
+    expect { described_class.new('module Order; module_function; def total = 1; end') }.to raise_error(Incrementally::Unsupported)
+  end
+
+  it 'edits a method next to one that keeps class state' do
+    code = 'class Order; def self.rates = @rates ||= {}; def total = 1; end'
+    expect(changes(code, code.sub('1', '2'))).to eq([:total])
   end
 
   it 'reloads if the visibility of an existing singleton method changes' do
@@ -88,9 +112,6 @@ RSpec.describe Incrementally::Source do
       after = described_class.new(code.sub('2', '3'), target: target)
       expect(after.changes_from(before).map(&:name)).to eq([:cost])
       expect { described_class.new(code.sub('cost', 'name'), target: target) }.to raise_error(Incrementally::Unsupported)
-
-      target.define_singleton_method(:delegate) { |*| nil }
-      expect { described_class.new(code, target: target) }.to raise_error(Incrementally::Unsupported, /delegate/)
     end
   end
 
@@ -99,22 +120,10 @@ RSpec.describe Incrementally::Source do
     expect { changes(code, code.sub('1', '4')) }.to raise_error(Incrementally::Unsupported)
   end
 
-  it 'rejects a constant initialized by a method call inside a frozen table' do
-    code = 'class X; TABLE = { fee: Pricing.rate }.freeze; def cost = 2; end'
-    expect { changes(code, code.sub('2', '3')) }.to raise_error(Incrementally::Unsupported)
-  end
-
   it 'accepts frozen arrays of immutable values and reloads when a value changes' do
     code = 'class X; ZONES = [:us, [:ca].freeze].freeze; def price = 10; end'
     expect(changes(code, code.sub('10', '20'))).to eq([:price])
     expect { changes(code, code.sub(':ca', ':mx')) }.to raise_error(Incrementally::Unsupported)
-  end
-
-  ['{}', '{ free: {} }.freeze', "'USD'", "{ currency: 'USD' }.freeze", '[:us]', '[[]].freeze', '%w[us ca].freeze'].each do |value|
-    it "rejects constants with mutable values like #{value}" do
-      code = "class X; TABLE = #{value}; def cost = 2; end"
-      expect { changes(code, code.sub('2', '3')) }.to raise_error(Incrementally::Unsupported)
-    end
   end
 
   it 'accepts frozen string literals and explicitly frozen strings' do
@@ -203,16 +212,7 @@ RSpec.describe Incrementally::Source do
     end
   end
 
-  [
-    'alias subtotal total', 'alias_method :subtotal, :total', 'include Accounting',
-    'prepend Logger', 'validates :amount, presence: true', 'before_save :calculate',
-    'delegate :name, to: :buyer', 'has_many :items', 'define_method(:dynamic) { 1 }',
-    'DEFAULT = Pricing.price', 'SAVED = instance_method(:total)', 'class << self; end',
-    'def total = 5', 'private :total'
-  ].each do |expression|
-    it "rejects files containing #{expression.lines.first.strip}" do
-      code = source.sub('protected', "#{expression}\n  protected")
-      expect { changes(code, code.sub('amount * rate', '1')) }.to raise_error(Incrementally::Unsupported)
-    end
+  it 'rejects a method defined twice' do
+    expect { described_class.new('class Order; def total = 1; def total = 5; end') }.to raise_error(Incrementally::Unsupported)
   end
 end
